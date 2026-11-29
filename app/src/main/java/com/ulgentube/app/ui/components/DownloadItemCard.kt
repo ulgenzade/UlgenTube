@@ -292,11 +292,17 @@ fun DownloadItemCard(
                             expanded = menuExpanded,
                             onDismissRequest = { menuExpanded = false }
                         ) {
-                            if ((task.category == MediaCategory.VIDEO || task.category == MediaCategory.AUDIO) &&
-                                onOpenStudio != null
-                            ) {
+                            if (onOpenStudio != null) {
                                 DropdownMenuItem(
-                                    text = { Text("FFmpeg Stüdyo") },
+                                    text = {
+                                        Text(
+                                            if (task.category == MediaCategory.IMAGE) {
+                                                "Format Dönüştür"
+                                            } else {
+                                                "Stüdyo / Dönüştür"
+                                            }
+                                        )
+                                    },
                                     leadingIcon = {
                                         Icon(
                                             imageVector = Icons.Rounded.AutoFixHigh,
@@ -570,8 +576,7 @@ private fun CompletedActionsSection(
         MediaCategory.IMAGE -> Icons.Rounded.Visibility
     }
 
-    val showStudioButton = (task.category == MediaCategory.VIDEO || task.category == MediaCategory.AUDIO) &&
-        onOpenStudio != null
+    val showStudioButton = onOpenStudio != null
 
     Row(
         modifier = Modifier.fillMaxWidth(),

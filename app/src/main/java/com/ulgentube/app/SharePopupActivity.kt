@@ -89,6 +89,7 @@ class SharePopupActivity : ComponentActivity() {
     }
 
     private var pendingClipboardRead: Boolean = false
+    private var forceFullSheetState by mutableStateOf(false)
 
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -113,7 +114,6 @@ class SharePopupActivity : ComponentActivity() {
             val settings by viewModel.settings.collectAsStateWithLifecycle()
             val analyzeState by viewModel.analyzeState.collectAsStateWithLifecycle()
             val batchUrls by viewModel.batchUrls.collectAsStateWithLifecycle()
-            var forceFullSheet by remember { mutableStateOf(false) }
 
             UlgenTubeTheme(
                 themeMode = settings.themeMode,
@@ -126,7 +126,7 @@ class SharePopupActivity : ComponentActivity() {
                 ) {
                     val successState = analyzeState as? AnalyzeUiState.Success
                     val showZeroFrictionCapsule = settings.zeroFrictionShareMode &&
-                        !forceFullSheet &&
+                        !forceFullSheetState &&
                         batchUrls.size < 2 &&
                         successState != null &&
                         !successState.media.isPlaylist &&
@@ -160,14 +160,14 @@ class SharePopupActivity : ComponentActivity() {
                             ZeroFrictionMiniCapsule(
                                 media = successState.media,
                                 settings = settings,
-                                onExpandFullSheet = { forceFullSheet = true },
+                                onExpandFullSheet = { forceFullSheetState = true },
                                 onAutoDownload = {
                                     viewModel.startQuickDefaultDownload(
                                         media = successState.media,
-                                        settings = settings
-                                    ) {
-                                        notifyAndClose()
-                                    }
+                                        settings = settings,
+                                        onStarted = { notifyAndClose() },
+                                        onFallback = { forceFullSheetState = true }
+                                    )
                                 },
                                 onDismiss = { finishPopup() },
                                 modifier = Modifier
@@ -237,6 +237,7 @@ class SharePopupActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        forceFullSheetState = false
         handleIncomingIntent(intent)
     }
 

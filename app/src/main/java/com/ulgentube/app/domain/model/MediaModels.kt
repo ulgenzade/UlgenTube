@@ -129,13 +129,15 @@ enum class FfmpegStudioAction(
     val displayName: String,
     val description: String
 ) {
+    CONVERT_VIDEO("Video Formatı Değiştir", "MP4 / MKV / WEBM / MOV / AVI / TS"),
+    CONVERT_IMAGE("Görsel Formatı Değiştir", "JPG / PNG / WEBP / BMP / GIF"),
+    CONVERT_AUDIO("Ses Dönüştür / Zil Sesi", "MP3 / M4A / AAC / FLAC / WAV / OPUS / OGG"),
     EXTRACT_MP3("MP3'e Çevir", "320 kbps yüksek kalite ses"),
     COMPRESS_WHATSAPP("WhatsApp / Discord Sıkıştır", "720p optimize küçük boyut"),
     MAKE_GIF("GIF Oluştur", "Akıcı animasyon (FPS/Boyut ayarlı)"),
     REMOVE_AUDIO("Sesini Kaldır (Mute)", "Kalite kayıpsız sessiz video"),
     TRIM_VIDEO("Video Kırp (Trim)", "Başlangıç ve bitiş aralığını kes"),
     MERGE_VIDEOS("Videoları Birleştir", "Seçili klipleri tek videoda topla"),
-    CONVERT_AUDIO("Ses Dönüştür / Zil Sesi", "M4A / FLAC / AAC / Zil Sesi kaydet"),
     CHANGE_SPEED("Oynatma Hızını Değiştir", "Kalıcı 0.5x – 4.0x hızlandır / yavaşlat"),
     CROP_ASPECT("En-Boy Kırp (Sosyal)", "9:16 Reels, 1:1 Kare, 16:9 Geniş")
 }
@@ -156,7 +158,11 @@ data class FfmpegStudioOptions(
     val gifFps: Int = 12,
     val gifMaxWidth: Int = 480,
     val useWebp: Boolean = false,
-    val mergeSourceUris: List<String> = emptyList()
+    val mergeSourceUris: List<String> = emptyList(),
+    val targetHeight: Int? = null,
+    val videoFormat: String = "mkv",
+    val imageFormat: String = "png",
+    val imageQuality: Int = 92
 )
 
 enum class EqualizerPreset(val displayName: String, val bandLevelsMb: List<Short>) {

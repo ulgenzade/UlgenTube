@@ -494,7 +494,14 @@ private fun SuccessSheetSection(
     val context = androidx.compose.ui.platform.LocalContext.current
     val memoryScope = androidx.compose.runtime.rememberCoroutineScope()
     val previewStreamUrl = remember(media.videoFormats) {
-        media.videoFormats
+        val muxedUrl = media.videoFormats.firstOrNull { fmt ->
+            val url = fmt.directUrl
+            !url.isNullOrBlank() &&
+                !url.contains(com.ulgentube.app.engine.YouTubeInnertubeEngine.DUAL_STREAM_SEPARATOR) &&
+                url.startsWith("http")
+        }?.directUrl
+
+        muxedUrl ?: media.videoFormats
             .mapNotNull { fmt ->
                 fmt.directUrl
                     ?.substringBefore(com.ulgentube.app.engine.YouTubeInnertubeEngine.DUAL_STREAM_SEPARATOR)
@@ -557,7 +564,6 @@ private fun SuccessSheetSection(
         val totalDuration = media.durationSeconds ?: 0L
         val supportsClipping = (media.videoFormats.isNotEmpty() || media.audioFormats.isNotEmpty()) &&
             totalDuration > 5L
-        var clipExpanded by remember(media.originalUrl) { mutableStateOf(false) }
         var clipStartText by remember(media.originalUrl) { mutableStateOf("00:00") }
         var clipEndText by remember(media.originalUrl) {
             mutableStateOf(FormatUtils.formatDuration(totalDuration).ifBlank { "00:00" })
@@ -581,9 +587,11 @@ private fun SuccessSheetSection(
         }
 
         fun resolveClipBounds(): Pair<Long?, Long?> {
-            if (!supportsClipping || !clipExpanded) return null to null
-            val start = parseTimeToSeconds(clipStartText)?.coerceIn(0L, totalDuration) ?: 0L
-            val end = parseTimeToSeconds(clipEndText)?.coerceIn(0L, totalDuration) ?: totalDuration
+            if (!supportsClipping) return null to null
+            val parsedStart = parseTimeToSeconds(clipStartText) ?: return null to null
+            val parsedEnd = parseTimeToSeconds(clipEndText) ?: return null to null
+            val start = parsedStart.coerceIn(0L, totalDuration)
+            val end = parsedEnd.coerceIn(0L, totalDuration)
             return if (end > start && (start > 0L || end < totalDuration)) {
                 start to end
             } else {
@@ -768,7 +776,6 @@ private fun SuccessSheetSection(
                         Surface(
                             onClick = {
                                 activeOptionPanel = if (expanded) null else "dub"
-                                clipExpanded = false
                             },
                             shape = RoundedCornerShape(10.dp),
                             color = if (expanded || selectedAudioTrack?.isDefault == false) {
@@ -821,7 +828,6 @@ private fun SuccessSheetSection(
                         Surface(
                             onClick = {
                                 activeOptionPanel = if (expanded) null else "sub"
-                                clipExpanded = false
                             },
                             shape = RoundedCornerShape(10.dp),
                             color = if (expanded || selectedSubtitleLang != null) {
@@ -870,21 +876,29 @@ private fun SuccessSheetSection(
                 if (supportsClipping) {
                     item(key = "opt_clip") {
                         val expanded = activeOptionPanel == "clip"
+                        val (activeStart, activeEnd) = resolveClipBounds()
+                        val hasActiveClip = activeStart != null && activeEnd != null
+                        val highlighted = expanded || hasActiveClip
+                        val clipChipLabel = if (hasActiveClip) {
+                            val s = FormatUtils.formatDuration(activeStart ?: 0L).ifBlank { "00:00" }
+                            val e = FormatUtils.formatDuration(activeEnd ?: totalDuration).ifBlank { "00:00" }
+                            "Kırp • $s–$e"
+                        } else {
+                            "Kırp"
+                        }
                         Surface(
                             onClick = {
-                                val next = if (expanded) null else "clip"
-                                activeOptionPanel = next
-                                clipExpanded = next == "clip"
+                                activeOptionPanel = if (expanded) null else "clip"
                             },
                             shape = RoundedCornerShape(10.dp),
-                            color = if (expanded) {
+                            color = if (highlighted) {
                                 MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
                             } else {
                                 MaterialTheme.colorScheme.surfaceContainerHigh
                             },
                             border = BorderStroke(
                                 0.8.dp,
-                                if (expanded) {
+                                if (highlighted) {
                                     MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
                                 } else {
                                     MaterialTheme.colorScheme.outlineVariant
@@ -903,9 +917,9 @@ private fun SuccessSheetSection(
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Text(
-                                    text = "Kırp",
+                                    text = clipChipLabel,
                                     style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Medium,
+                                    fontWeight = if (hasActiveClip) FontWeight.SemiBold else FontWeight.Medium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1
                                 )
@@ -996,7 +1010,6 @@ private fun SuccessSheetSection(
                         endText = clipEndText,
                         onToggleExpanded = {
                             activeOptionPanel = null
-                            clipExpanded = false
                         },
                         onStartChange = { clipStartText = it },
                         onEndChange = { clipEndText = it },
@@ -1307,6 +1320,17 @@ private fun ClipTrimAccordion(
     val totalFormatted = remember(totalDurationSeconds) {
         FormatUtils.formatDuration(totalDurationSeconds)
     }
+    val clipErrorMessage = remember(startText, endText, totalDurationSeconds) {
+        val parsedStart = parseTimeToSeconds(startText)
+        val parsedEnd = parseTimeToSeconds(endText)
+        when {
+            parsedStart == null || parsedEnd == null ->
+                "Geçersiz zaman formatı (mm:ss veya saniye)"
+            parsedStart.coerceIn(0L, totalDurationSeconds) >= parsedEnd.coerceIn(0L, totalDurationSeconds) ->
+                "Bitiş süresi başlangıçtan büyük olmalıdır"
+            else -> null
+        }
+    }
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -1374,6 +1398,7 @@ private fun ClipTrimAccordion(
                             label = { Text("Başlangıç") },
                             placeholder = { Text("00:00") },
                             singleLine = true,
+                            isError = clipErrorMessage != null,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f),
@@ -1388,6 +1413,7 @@ private fun ClipTrimAccordion(
                             label = { Text("Bitiş") },
                             placeholder = { Text(totalFormatted) },
                             singleLine = true,
+                            isError = clipErrorMessage != null,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f),
@@ -1395,6 +1421,14 @@ private fun ClipTrimAccordion(
                                 focusedBorderColor = ElectricPurple,
                                 unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
                             )
+                        )
+                    }
+
+                    if (clipErrorMessage != null) {
+                        Text(
+                            text = clipErrorMessage,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error
                         )
                     }
 

@@ -64,6 +64,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ulgentube.app.domain.model.DownloadStatus
 import com.ulgentube.app.domain.model.DownloadTask
+import com.ulgentube.app.domain.model.FfmpegStudioAction
+import com.ulgentube.app.domain.model.FfmpegStudioOptions
 import com.ulgentube.app.domain.model.MediaCategory
 import com.ulgentube.app.ui.components.AppLockOverlay
 import com.ulgentube.app.ui.components.InAppMediaViewerOverlay
@@ -406,7 +408,6 @@ private fun UlgenMainScaffold(
                                 viewModel.pauseMiniPlayer()
                                 previewTask = task
                             },
-                            onRunFfmpegStudio = viewModel::runFfmpegStudio,
                             onRunFfmpegStudioPro = viewModel::runFfmpegStudioPro,
                             onPlayAudioQueue = { tasks -> viewModel.playAudioQueue(tasks, 0) },
                             onToggleFavorite = viewModel::toggleFavorite,
@@ -578,6 +579,21 @@ private fun UlgenMainScaffold(
                 onRequestQualityChange = { qualityTask ->
                     previewTask = null
                     viewModel.analyzeUrl(qualityTask.url)
+                },
+                onQuickTranscodeQuality = if (
+                    task.category == MediaCategory.VIDEO &&
+                    task.savedUri?.startsWith("http", ignoreCase = true) != true
+                ) {
+                    { activeTask, targetHeight ->
+                        previewTask = null
+                        viewModel.runFfmpegStudioPro(
+                            task = activeTask,
+                            action = FfmpegStudioAction.COMPRESS_WHATSAPP,
+                            options = FfmpegStudioOptions(targetHeight = targetHeight)
+                        )
+                    }
+                } else {
+                    null
                 }
             )
         }

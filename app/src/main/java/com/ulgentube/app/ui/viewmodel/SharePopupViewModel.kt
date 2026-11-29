@@ -173,7 +173,8 @@ class SharePopupViewModel(
     fun startQuickDefaultDownload(
         media: ExtractedMedia,
         settings: AppSettings,
-        onStarted: () -> Unit = {}
+        onStarted: () -> Unit = {},
+        onFallback: () -> Unit = {}
     ) {
         val preferredVideo = pickPreferredVideoFormat(media.videoFormats, settings.defaultVideoQuality)
         if (preferredVideo != null) {
@@ -187,10 +188,18 @@ class SharePopupViewModel(
             return
         }
 
+        if (media.imageItems.size > 1) {
+            startAllImagesDownload(media = media, onStarted = onStarted)
+            return
+        }
+
         val firstImage = media.imageItems.firstOrNull()
         if (firstImage != null) {
             startImageDownload(media = media, image = firstImage, onStarted = onStarted)
+            return
         }
+
+        onFallback()
     }
 
     fun startImageDownload(

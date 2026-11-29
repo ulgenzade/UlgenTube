@@ -2,6 +2,7 @@ package com.ulgentube.app.data
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import com.ulgentube.app.data.local.DownloadDao
 import com.ulgentube.app.data.local.FollowedChannelDao
 import com.ulgentube.app.data.local.SettingsRepository
@@ -577,17 +578,38 @@ class DownloadRepository(
                     freshMedia == null -> null
                     task.isAudioExtraction || task.category == MediaCategory.AUDIO ->
                         freshMedia.audioFormats.firstOrNull { !it.directUrl.isNullOrBlank() }?.directUrl
-                    else ->
-                        freshMedia.videoFormats.firstOrNull { !it.directUrl.isNullOrBlank() }?.directUrl
+                    else -> {
+                        val videoCandidates = freshMedia.videoFormats.filter { !it.directUrl.isNullOrBlank() }
+                        val targetHeight = Regex("""(\d{3,4})""")
+                            .find(settings.defaultVideoQuality)
+                            ?.groupValues
+                            ?.getOrNull(1)
+                            ?.toIntOrNull()
+                        val selectedFormat = if (targetHeight != null) {
+                            videoCandidates
+                                .filter { it.resolutionHeight in 1..targetHeight }
+                                .maxByOrNull { it.resolutionHeight }
+                                ?: videoCandidates.firstOrNull()
+                        } else {
+                            videoCandidates.firstOrNull()
+                        }
+                        selectedFormat?.directUrl
+                    }
                 }
                 if (!resolvedDirectUrl.isNullOrBlank()) task.copy(directUrl = resolvedDirectUrl) else task
             } else {
                 task
             }
 
+            val requiresYtDlpPostProcessing = settings.sponsorBlockEnabled ||
+                settings.embedChapters ||
+                settings.embedThumbnail ||
+                (resolvedTask.embedSubtitles && !resolvedTask.subtitleLang.isNullOrBlank())
+
             val isYouTubeDirect = resolvedTask.platform == PlatformType.YOUTUBE &&
                 !resolvedTask.directUrl.isNullOrBlank() &&
-                youTubeInnertubeEngine != null
+                youTubeInnertubeEngine != null &&
+                !requiresYtDlpPostProcessing
 
             val downloadedFile: File = if (isYouTubeDirect) {
                 val directAttempt = runCatching {
@@ -608,9 +630,13 @@ class DownloadRepository(
                 if (directAttempt.isSuccess) {
                     directAttempt.getOrThrow()
                 } else {
+                    val directErr = directAttempt.exceptionOrNull()
+                    if (directErr is kotlinx.coroutines.CancellationException) {
+                        throw directErr
+                    }
                     android.util.Log.w(
                         "UlgenTubeDownload",
-                        "YouTube direct/mux başarısız, yt-dlp yedeğine geçiliyor: ${directAttempt.exceptionOrNull()?.message}"
+                        "YouTube direct/mux başarısız, yt-dlp yedeğine geçiliyor: ${directErr?.message}"
                     )
                     com.ulgentube.app.util.DiagnosticLogManager.recordError(
                         tag = "YouTubeDirect",
@@ -647,7 +673,11 @@ class DownloadRepository(
                         }
                     }
                 }
-            } else if (!task.directUrl.isNullOrBlank() && !requiresYtDlpOrFfmpeg) {
+            } else if (task.platform != PlatformType.YOUTUBE &&
+                !task.directUrl.isNullOrBlank() &&
+                task.subtitleLang.isNullOrBlank() &&
+                (!requiresYtDlpOrFfmpeg || localFfmpegProcessor != null)
+            ) {
                 val safeFileName = FileNameSanitizer.buildFileName(
                     rawTitle = task.fileName.substringBeforeLast('.', task.fileName),
                     extension = task.fileName.substringAfterLast('.', task.targetExtension)
@@ -656,27 +686,90 @@ class DownloadRepository(
                 if (!targetFile.canonicalPath.startsWith(tempDir.canonicalPath + File.separator)) {
                     throw SecurityException("Geçersiz hedef dosya yolu.")
                 }
-                socialImageExtractor.downloadDirectFile(
-                    url = task.directUrl,
-                    targetFile = targetFile,
-                    parallelConnections = parallelConns,
-                    maxSpeedBytesPerSec = maxSpeedBytesPerSec
-                ) { progress, speedText ->
-                    val now = System.currentTimeMillis()
-                    if (now - lastDbWriteTime >= PROGRESS_DB_THROTTLE_MS || progress >= 99f) {
-                        lastDbWriteTime = now
-                        onProgressUpdate(progress, speedText, DownloadStatus.DOWNLOADING)
-                        updateProgressNonBlocking(
-                            taskId = task.id,
-                            progress = progress,
-                            speedText = speedText,
-                            etaSeconds = null,
-                            status = DownloadStatus.DOWNLOADING
+                val directDownloadAttempt = runCatching {
+                    val rawDirectFile = if (requiresYtDlpOrFfmpeg) {
+                        File(tempDir, "raw_direct.${task.targetExtension.ifBlank { "mp4" }}")
+                    } else {
+                        targetFile
+                    }
+                    socialImageExtractor.downloadDirectFile(
+                        url = task.directUrl,
+                        targetFile = rawDirectFile,
+                        parallelConnections = parallelConns,
+                        maxSpeedBytesPerSec = maxSpeedBytesPerSec
+                    ) { progress, speedText ->
+                        val scaledProgress = if (requiresYtDlpOrFfmpeg) (progress * 0.92f).coerceIn(0f, 92f) else progress
+                        val now = System.currentTimeMillis()
+                        if (now - lastDbWriteTime >= PROGRESS_DB_THROTTLE_MS || progress >= 99f) {
+                            lastDbWriteTime = now
+                            onProgressUpdate(scaledProgress, speedText, DownloadStatus.DOWNLOADING)
+                            updateProgressNonBlocking(
+                                taskId = task.id,
+                                progress = scaledProgress,
+                                speedText = speedText,
+                                etaSeconds = null,
+                                status = DownloadStatus.DOWNLOADING
+                            )
+                        }
+                    }
+                    if (requiresYtDlpOrFfmpeg && localFfmpegProcessor != null) {
+                        onProgressUpdate(95f, null, DownloadStatus.MERGING)
+                        updateProgressNonBlocking(task.id, 95f, null, null, DownloadStatus.MERGING)
+                        val isAudioOnly = task.isAudioExtraction || task.category == MediaCategory.AUDIO
+                        val bitrateKbps = when {
+                            task.formatLabel.contains("320") -> 320
+                            task.formatLabel.contains("128") -> 128
+                            else -> 192
+                        }
+                        localFfmpegProcessor.muxOrConvertFiles(
+                            videoFile = if (isAudioOnly) null else rawDirectFile,
+                            audioFile = rawDirectFile,
+                            outputFile = targetFile,
+                            isAudioOnly = isAudioOnly,
+                            targetExtension = task.targetExtension.ifBlank { if (isAudioOnly) "mp3" else "mp4" },
+                            audioBitrateKbps = bitrateKbps,
+                            clipStartSeconds = task.clipStartSeconds,
+                            clipEndSeconds = task.clipEndSeconds,
+                            transcodeTargetHeight = task.transcodeTargetHeight
                         )
+                    } else {
+                        rawDirectFile
+                    }
+                }
+                if (directDownloadAttempt.isSuccess) {
+                    directDownloadAttempt.getOrThrow()
+                } else {
+                    val directErr = directDownloadAttempt.exceptionOrNull()
+                    if (directErr is kotlinx.coroutines.CancellationException) {
+                        throw directErr
+                    }
+                    if (requiresYtDlpOrFfmpeg) {
+                        tempDir.listFiles()?.forEach { runCatching { it.delete() } }
+                        val ytTask = task.copy(directUrl = null)
+                        ytDlpEngine.download(
+                            task = ytTask,
+                            outputDir = tempDir,
+                            settings = settings,
+                            poToken = poTokenPair?.poToken,
+                            visitorData = poTokenPair?.visitorData,
+                            maxSpeedKbps = maxSpeedKbps
+                        ) { progress, etaSeconds, speedText ->
+                            val status = if (progress >= 99.5f) DownloadStatus.MERGING else DownloadStatus.DOWNLOADING
+                            onProgressUpdate(progress, speedText, status)
+                            val now = System.currentTimeMillis()
+                            if (now - lastDbWriteTime >= PROGRESS_DB_THROTTLE_MS || progress >= 99.5f) {
+                                lastDbWriteTime = now
+                                updateProgressNonBlocking(task.id, progress, speedText, etaSeconds, status)
+                            }
+                        }
+                    } else {
+                        throw directErr!!
                     }
                 }
             } else {
-                val ytTask = if (task.directUrl?.contains(YouTubeInnertubeEngine.DUAL_STREAM_SEPARATOR) == true) {
+                val ytTask = if (task.platform == PlatformType.YOUTUBE ||
+                    task.directUrl?.contains(YouTubeInnertubeEngine.DUAL_STREAM_SEPARATOR) == true
+                ) {
                     task.copy(directUrl = null)
                 } else {
                     task
@@ -749,26 +842,41 @@ class DownloadRepository(
             ) {
                 runCatching {
                     val baseName = task.fileName.substringBeforeLast('.', task.fileName)
-                    val subFileName = "${baseName}.${task.subtitleLang}.vtt"
-                    val subDir = File(
-                        android.os.Environment.getExternalStoragePublicDirectory(
-                            android.os.Environment.DIRECTORY_DOWNLOADS
-                        ),
-                        "UlgenTube"
+                    val subFileName = FileNameSanitizer.buildFileName(
+                        rawTitle = baseName,
+                        extension = "vtt",
+                        suffix = task.subtitleLang
                     )
-                    val targetSub = File(subDir, subFileName)
-                    val downloaded = youTubeInnertubeEngine.downloadSubtitleVtt(
-                        videoUrl = task.url,
-                        langCode = task.subtitleLang,
-                        targetFile = targetSub
-                    )
-                    if (downloaded == null) {
-                        val fallbackSub = File(File(context.filesDir, "subtitles"), subFileName)
+                    val internalSubDir = File(context.filesDir, "subtitles").apply { mkdirs() }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        val targetSub = File(internalSubDir, subFileName)
                         youTubeInnertubeEngine.downloadSubtitleVtt(
                             videoUrl = task.url,
                             langCode = task.subtitleLang,
-                            targetFile = fallbackSub
+                            targetFile = targetSub
                         )
+                    } else {
+                        @Suppress("DEPRECATION")
+                        val subDir = File(
+                            android.os.Environment.getExternalStoragePublicDirectory(
+                                android.os.Environment.DIRECTORY_DOWNLOADS
+                            ),
+                            "UlgenTube"
+                        )
+                        val targetSub = File(subDir, subFileName)
+                        val downloaded = youTubeInnertubeEngine.downloadSubtitleVtt(
+                            videoUrl = task.url,
+                            langCode = task.subtitleLang,
+                            targetFile = targetSub
+                        )
+                        if (downloaded == null) {
+                            val fallbackSub = File(internalSubDir, subFileName)
+                            youTubeInnertubeEngine.downloadSubtitleVtt(
+                                videoUrl = task.url,
+                                langCode = task.subtitleLang,
+                                targetFile = fallbackSub
+                            )
+                        }
                     }
                 }
             }
@@ -942,7 +1050,8 @@ class DownloadRepository(
             val newCategory = when (action) {
                 FfmpegStudioAction.EXTRACT_MP3,
                 FfmpegStudioAction.CONVERT_AUDIO -> MediaCategory.AUDIO
-                FfmpegStudioAction.MAKE_GIF -> MediaCategory.IMAGE
+                FfmpegStudioAction.MAKE_GIF,
+                FfmpegStudioAction.CONVERT_IMAGE -> MediaCategory.IMAGE
                 else -> MediaCategory.VIDEO
             }
             val newExtension = saved.displayPath.substringAfterLast('.', task.targetExtension)
@@ -952,15 +1061,19 @@ class DownloadRepository(
             val newTask = DownloadTask(
                 id = UUID.randomUUID().toString(),
                 url = task.url,
-                title = "${task.title} (${action.displayName})",
+                title = "${task.title} (${newExtension.uppercase(Locale.ROOT)})",
                 author = task.author,
                 thumbnailUrl = task.thumbnailUrl,
                 platform = task.platform,
                 category = newCategory,
-                formatLabel = if (action == FfmpegStudioAction.CONVERT_AUDIO && options.saveAsRingtone) {
-                    "Zil Sesi • ${newExtension.uppercase(Locale.ROOT)}"
-                } else {
-                    action.displayName
+                formatLabel = when {
+                    action == FfmpegStudioAction.CONVERT_AUDIO && options.saveAsRingtone ->
+                        "Zil Sesi • ${newExtension.uppercase(Locale.ROOT)}"
+                    action == FfmpegStudioAction.CONVERT_VIDEO ||
+                        action == FfmpegStudioAction.CONVERT_IMAGE ||
+                        action == FfmpegStudioAction.CONVERT_AUDIO ->
+                        "Dönüştürüldü • ${newExtension.uppercase(Locale.ROOT)}"
+                    else -> action.displayName
                 },
                 fileName = newFileName,
                 savedUri = saved.uri,

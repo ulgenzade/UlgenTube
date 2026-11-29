@@ -30,7 +30,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -122,6 +124,22 @@ class MainViewModel(
     init {
         container.miniAudioPlayerManager.onSavePosition = { taskId, positionMs ->
             savePlaybackPosition(taskId, positionMs)
+        }
+        viewModelScope.launch {
+            container.settingsRepository.settingsFlow
+                .map { it.equalizerPreset }
+                .distinctUntilChanged()
+                .collect { preset ->
+                    container.miniAudioPlayerManager.applyEqualizerPreset(preset)
+                }
+        }
+        viewModelScope.launch {
+            container.miniAudioPlayerManager.state
+                .map { it.currentTask?.id }
+                .distinctUntilChanged()
+                .collect {
+                    _lyricsOverride.value = null
+                }
         }
         refreshTempCacheSize()
     }
@@ -685,6 +703,8 @@ class MainViewModel(
     }
 
     fun clearCompleted() {
+        container.miniAudioPlayerManager.stop()
+        _lyricsOverride.value = null
         viewModelScope.launch {
             container.downloadRepository.clearCompleted()
         }

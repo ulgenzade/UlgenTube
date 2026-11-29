@@ -22,7 +22,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -204,7 +207,9 @@ fun AppLockOverlay(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 28.dp, vertical = 32.dp),
+                .systemBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 28.dp, vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
@@ -368,7 +373,10 @@ fun AppLockOverlay(
                                 "Devam etmek için cihaz kilidinizi doğrulayın"
                             )
                             if (intent != null) {
-                                deviceCredentialLauncher.launch(intent)
+                                runCatching { deviceCredentialLauncher.launch(intent) }
+                                    .onFailure {
+                                        errorMessage = "Cihaz kilidi doğrulaması başlatılamadı."
+                                    }
                             } else {
                                 errorMessage = "Cihaz kilidi doğrulaması başlatılamadı."
                             }

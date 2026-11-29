@@ -45,6 +45,8 @@ class SocialImageExtractor(
 
         val rawMedia = if (platform == PlatformType.DIRECT_IMAGE || isImageContentType(safeUrl)) {
             extractDirectImage(safeUrl)
+        } else if (isRedgifsUrl(safeUrl)) {
+            extractRedgifsMedia(safeUrl)
         } else {
             when (platform) {
                 PlatformType.TWITTER_X -> extractTwitter(safeUrl)
@@ -104,7 +106,8 @@ class SocialImageExtractor(
         targetFile.parentFile?.mkdirs()
 
         val isRedditMedia = isRedditMediaUrl(safeUrl)
-        if (parallelConnections > 1 && parallelRangeDownloader != null && !isRedditMedia) {
+        val isRedgifsMedia = isRedgifsUrl(safeUrl)
+        if (parallelConnections > 1 && parallelRangeDownloader != null && !isRedditMedia && !isRedgifsMedia) {
             return@withContext parallelRangeDownloader.download(
                 url = safeUrl,
                 targetFile = targetFile,
@@ -122,6 +125,9 @@ class SocialImageExtractor(
             .header("Accept", "*/*")
         if (isRedditMedia) {
             requestBuilder.header("Referer", "https://www.reddit.com/")
+        } else if (isRedgifsMedia) {
+            requestBuilder.header("Referer", "https://www.redgifs.com/")
+            requestBuilder.header("Origin", "https://www.redgifs.com")
         }
         val request = requestBuilder.build()
 
@@ -471,11 +477,16 @@ class SocialImageExtractor(
         }
 
         if (images.isEmpty() && videos.isEmpty()) {
+            val isKnownVideoPost = isRedditVideoPostJson(postData) ||
+                (postData.optJSONArray("crosspost_parent_list")?.optJSONObject(0)?.let { isRedditVideoPostJson(it) } == true)
             val fallbackMedia = runCatching {
                 extractRedditFromProxyOrWeb(canonicalUrl, postId)
             }.getOrNull()
-            if (fallbackMedia != null) {
+            if (fallbackMedia != null && (!isKnownVideoPost || fallbackMedia.videoFormats.isNotEmpty())) {
                 return fallbackMedia
+            }
+            if (isKnownVideoPost) {
+                throw IOException("Reddit video/GIF içeriği doğrudan çözülemedi; yt-dlp yedeğine aktarılıyor.")
             }
         }
 
@@ -508,7 +519,8 @@ class SocialImageExtractor(
             return normalizedProxy
         }
 
-        val resolved = resolveRedirectUrl(normalizedProxy, DESKTOP_USER_AGENT)
+        val resolved = resolveRedirectUrl(normalizedProxy, WIN_DESKTOP_USER_AGENT)
+            ?: resolveRedirectUrl(normalizedProxy, DESKTOP_USER_AGENT)
             ?: resolveRedirectUrl(normalizedProxy, REDDIT_USER_AGENT)
             ?: normalizedProxy
 
@@ -521,35 +533,41 @@ class SocialImageExtractor(
     }
 
     private fun fetchRedditPostData(canonicalUrl: String, postId: String?): JSONObject? {
-        val attempts = mutableListOf<Pair<String, String>>()
+        val attempts = mutableListOf<Triple<String, String, Boolean>>()
         if (!postId.isNullOrBlank()) {
-            val wwwJson = "https://www.reddit.com/comments/$postId.json?raw_json=1"
             val oldJson = "https://old.reddit.com/comments/$postId.json?raw_json=1"
+            val wwwJson = "https://www.reddit.com/comments/$postId.json?raw_json=1"
             val apiInfo = "https://api.reddit.com/api/info/?id=t3_$postId&raw_json=1"
-            attempts += wwwJson to DESKTOP_USER_AGENT
-            attempts += wwwJson to REDDIT_USER_AGENT
-            attempts += oldJson to REDDIT_USER_AGENT
-            attempts += oldJson to DESKTOP_USER_AGENT
-            attempts += apiInfo to REDDIT_USER_AGENT
+            attempts += Triple(oldJson, WIN_DESKTOP_USER_AGENT, true)
+            attempts += Triple(oldJson, WIN_DESKTOP_USER_AGENT, false)
+            attempts += Triple(wwwJson, WIN_DESKTOP_USER_AGENT, true)
+            attempts += Triple(wwwJson, REDDIT_USER_AGENT, true)
+            attempts += Triple(oldJson, REDDIT_USER_AGENT, true)
+            attempts += Triple(apiInfo, REDDIT_USER_AGENT, true)
         } else {
             val cleanBase = canonicalUrl.substringBefore('?').trimEnd('/')
-            val jsonUrl = if (cleanBase.endsWith(".json", ignoreCase = true)) {
-                "$cleanBase?raw_json=1"
-            } else {
-                "$cleanBase.json?raw_json=1"
-            }
-            attempts += jsonUrl to DESKTOP_USER_AGENT
-            attempts += jsonUrl to REDDIT_USER_AGENT
+            val oldBase = cleanBase.replace(
+                Regex("""^(https?://)(?:www\.|m\.)?reddit\.com""", RegexOption.IGNORE_CASE),
+                "$1old.reddit.com"
+            )
+            val oldJsonUrl = if (oldBase.endsWith(".json", ignoreCase = true)) "$oldBase?raw_json=1" else "$oldBase.json?raw_json=1"
+            val jsonUrl = if (cleanBase.endsWith(".json", ignoreCase = true)) "$cleanBase?raw_json=1" else "$cleanBase.json?raw_json=1"
+            attempts += Triple(oldJsonUrl, WIN_DESKTOP_USER_AGENT, true)
+            attempts += Triple(oldJsonUrl, WIN_DESKTOP_USER_AGENT, false)
+            attempts += Triple(jsonUrl, WIN_DESKTOP_USER_AGENT, true)
+            attempts += Triple(jsonUrl, REDDIT_USER_AGENT, true)
         }
 
         val redditCookie = readRedditCookieHeader()
-        val redditHeaders = mapOf(
-            "Accept" to "application/json, text/plain;q=0.9, */*;q=0.8",
-            "Referer" to "https://www.reddit.com/",
-            "Cookie" to redditCookie
-        )
 
-        for ((endpoint, ua) in attempts) {
+        for ((endpoint, ua, withCookie) in attempts) {
+            val redditHeaders = buildMap {
+                put("Accept", "application/json, text/html;q=0.9, */*;q=0.8")
+                put("Referer", "https://www.reddit.com/")
+                if (withCookie && redditCookie.isNotBlank()) {
+                    put("Cookie", redditCookie)
+                }
+            }
             val body = runCatching {
                 executeGetWithHeaders(
                     url = endpoint,
@@ -784,89 +802,211 @@ class SocialImageExtractor(
                     )
                 } else if (lowerDest.contains("redgifs.com/")) {
                     // Reddit 18+ GIF/video gönderilerinin çoğu Redgifs v2 üzerinde barınır
-                    val redgifsMp4 = runCatching { extractRedgifsMp4Url(directDest) }.getOrNull()
-                    if (!redgifsMp4.isNullOrBlank() && seenUrls.add(redgifsMp4)) {
-                        videos += MediaFormatOption(
-                            id = "reddit_redgifs_mp4",
-                            label = "HD Video (Redgifs MP4)",
-                            sublabel = "MP4 • Doğrudan",
-                            category = MediaCategory.VIDEO,
-                            extension = "mp4",
-                            directUrl = redgifsMp4
-                        )
+                    val rg = runCatching { extractRedgifsDetails(directDest) }.getOrNull()
+                    if (rg != null) {
+                        rg.videos.forEach { v ->
+                            val u = v.directUrl
+                            if (u != null && seenUrls.add(u)) videos += v
+                        }
+                        if (rg.durationSeconds != null && durationSeconds == null) {
+                            durationSeconds = rg.durationSeconds
+                        }
                     }
                 }
             }
         }
 
-        // 4c) oembed içindeki Redgifs linkini de kontrol et
+        // 4c) oembed içindeki Redgifs linkini veya önizleme görselindeki Redgifs CDN linkini de kontrol et
         if (videos.isEmpty()) {
             val oembedObj = sourcePost.optJSONObject("secure_media")?.optJSONObject("oembed")
                 ?: sourcePost.optJSONObject("media")?.optJSONObject("oembed")
             val oembedHtml = oembedObj?.optString("html").orEmpty()
-            val oembedRedgifs = Regex("""https?://[^\s"'<>]*redgifs\.com/(?:watch|ifr)/[A-Za-z0-9_-]+""", RegexOption.IGNORE_CASE)
-                .find(oembedHtml)?.value
-            if (!oembedRedgifs.isNullOrBlank()) {
-                val redgifsMp4 = runCatching { extractRedgifsMp4Url(oembedRedgifs) }.getOrNull()
-                if (!redgifsMp4.isNullOrBlank() && seenUrls.add(redgifsMp4)) {
-                    videos += MediaFormatOption(
-                        id = "reddit_oembed_redgifs_mp4",
-                        label = "HD Video (Redgifs MP4)",
-                        sublabel = "MP4 • Doğrudan",
-                        category = MediaCategory.VIDEO,
-                        extension = "mp4",
-                        directUrl = redgifsMp4
-                    )
+            val oembedThumb = oembedObj?.optString("thumbnail_url").orEmpty()
+            val firstPreviewUrl = images.firstOrNull()?.url.orEmpty()
+            val redgifsCandidate = findRedgifsUrlInText(oembedHtml)
+                ?: findRedgifsUrlInText(oembedThumb)
+                ?: findRedgifsUrlInText(firstPreviewUrl)
+            if (!redgifsCandidate.isNullOrBlank()) {
+                val rg = runCatching { extractRedgifsDetails(redgifsCandidate) }.getOrNull()
+                if (rg != null) {
+                    rg.videos.forEach { v ->
+                        val u = v.directUrl
+                        if (u != null && seenUrls.add(u)) videos += v
+                    }
+                    if (rg.durationSeconds != null && durationSeconds == null) {
+                        durationSeconds = rg.durationSeconds
+                    }
                 }
             }
         }
 
         // Eğer gönderi video/GIF olarak işaretliyse ama video URL çıkarılamadıysa,
         // sadece önizleme JPG'sini "saf resim gönderisi" gibi döndürme (yt-dlp'ye düşsün!)
-        val postHint = sourcePost.optString("post_hint").lowercase(Locale.ROOT)
-        val domain = sourcePost.optString("domain").lowercase(Locale.ROOT)
-        val isVideoPost = sourcePost.optBoolean("is_video", false) ||
-            postHint.contains("video") ||
-            domain.contains("v.redd.it") ||
-            domain.contains("redgifs.com") ||
-            domain.contains("gfycat.com")
-        if (isVideoPost && videos.isEmpty()) {
+        if (isRedditVideoPostJson(sourcePost) && videos.isEmpty()) {
             images.clear()
         }
 
         return durationSeconds
     }
 
+    private fun isRedditVideoPostJson(sourcePost: JSONObject): Boolean {
+        val postHint = sourcePost.optString("post_hint").lowercase(Locale.ROOT)
+        val domain = sourcePost.optString("domain").lowercase(Locale.ROOT)
+        val dest = (sourcePost.optString("url_overridden_by_dest").ifBlank { sourcePost.optString("url") })
+            .lowercase(Locale.ROOT)
+        return sourcePost.optBoolean("is_video", false) ||
+            postHint.contains("video") ||
+            domain.contains("v.redd.it") ||
+            domain.contains("redgifs.com") ||
+            domain.contains("gfycat.com") ||
+            dest.contains("redgifs.com/") ||
+            dest.contains("v.redd.it/") ||
+            dest.endsWith(".gifv") ||
+            dest.endsWith(".mp4")
+    }
+
+    private data class RedgifsDetails(
+        val title: String,
+        val author: String?,
+        val durationSeconds: Long?,
+        val posterUrl: String?,
+        val videos: List<MediaFormatOption>,
+        val images: List<ImageItem>
+    )
+
     /**
-     * Redgifs (`redgifs.com/watch/<id>` / `v3.redgifs.com/watch/<id>`) bağlantılarından
-     * resmi geçici token ile doğrudan HD/SD `.mp4` adresini çıkarır.
+     * Doğrudan `redgifs.com/watch/<id>` / `v3.redgifs.com/watch/<id>` / `redgifs.com/ifr/<id>`
+     * bağlantıları için resmi Redgifs v2 API üzerinden [ExtractedMedia] döndürür.
      */
-    private fun extractRedgifsMp4Url(redgifsUrl: String): String? {
-        val slug = Regex("""redgifs\.com/(?:watch|ifr)/([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
-            .find(redgifsUrl)
-            ?.groupValues
-            ?.getOrNull(1)
-            ?.lowercase(Locale.ROOT)
-            ?: return null
+    private fun extractRedgifsMedia(url: String): ExtractedMedia {
+        val details = extractRedgifsDetails(url)
+            ?: throw IOException("Redgifs içeriği çözümlenemedi.")
+        return ExtractedMedia(
+            originalUrl = url,
+            title = details.title,
+            author = details.author,
+            durationSeconds = details.durationSeconds,
+            thumbnailUrl = details.posterUrl ?: details.images.firstOrNull()?.url,
+            platform = PlatformType.OTHER,
+            videoFormats = details.videos,
+            audioFormats = emptyList(),
+            imageItems = details.images
+        )
+    }
+
+    /**
+     * Redgifs bağlantılarından (`watch`, `ifr`, `media.redgifs.com`, `thumbs*.redgifs.com`)
+     * resmi geçici token (`/v2/auth/temporary`) ile HD/SD `.mp4` (veya görsel ise resim) bilgilerini çıkarır.
+     */
+    private fun extractRedgifsDetails(redgifsUrl: String): RedgifsDetails? {
+        val slug = extractRedgifsSlug(redgifsUrl) ?: return null
+        val baseHeaders = mapOf(
+            "Accept" to "application/json",
+            "Origin" to "https://www.redgifs.com",
+            "Referer" to "https://www.redgifs.com/"
+        )
 
         val authJson = executeGetWithHeaders(
             url = "https://api.redgifs.com/v2/auth/temporary",
-            userAgent = DESKTOP_USER_AGENT,
-            extraHeaders = mapOf("Accept" to "application/json")
+            userAgent = WIN_DESKTOP_USER_AGENT,
+            extraHeaders = baseHeaders
         )
         val token = JSONObject(authJson).optString("token").takeIf { it.isNotBlank() } ?: return null
 
         val gifJson = executeGetWithHeaders(
             url = "https://api.redgifs.com/v2/gifs/$slug",
-            userAgent = DESKTOP_USER_AGENT,
-            extraHeaders = mapOf(
-                "Accept" to "application/json",
-                "Authorization" to "Bearer $token"
-            )
+            userAgent = WIN_DESKTOP_USER_AGENT,
+            extraHeaders = baseHeaders + ("Authorization" to "Bearer $token")
         )
-        val urls = JSONObject(gifJson).optJSONObject("gif")?.optJSONObject("urls") ?: return null
-        return urls.optString("hd").takeIf { it.startsWith("http") }
-            ?: urls.optString("sd").takeIf { it.startsWith("http") }
+        val gifObj = JSONObject(gifJson).optJSONObject("gif") ?: return null
+        val urls = gifObj.optJSONObject("urls") ?: return null
+
+        val hdUrl = urls.optString("hd").takeIf { it.startsWith("http") }
+        val sdUrl = urls.optString("sd").takeIf { it.startsWith("http") }
+        val posterUrl = urls.optString("poster").takeIf { it.startsWith("http") }
+            ?: urls.optString("thumbnail").takeIf { it.startsWith("http") }
+
+        val height = gifObj.optInt("height", 0)
+        val width = gifObj.optInt("width", 0)
+        val durationSeconds = gifObj.optDouble("duration", 0.0)
+            .takeIf { !it.isNaN() && it > 0.0 }
+            ?.toLong()
+        val hasAudio = gifObj.optBoolean("hasAudio", false)
+        val userName = gifObj.optString("userName").takeIf { it.isNotBlank() }
+        val tagsArr = gifObj.optJSONArray("tags")
+        val titleFromTags = buildList {
+            if (tagsArr != null) {
+                for (i in 0 until minOf(tagsArr.length(), 4)) {
+                    tagsArr.optString(i).takeIf { it.isNotBlank() }?.let { add(it) }
+                }
+            }
+        }.joinToString(" • ").takeIf { it.isNotBlank() }
+
+        val title = titleFromTags ?: userName?.let { "Redgifs • @$it" } ?: "Redgifs Video"
+        val videos = mutableListOf<MediaFormatOption>()
+        val images = mutableListOf<ImageItem>()
+
+        fun isVideoAsset(assetUrl: String): Boolean {
+            val clean = assetUrl.substringBefore('?').lowercase(Locale.ROOT)
+            return clean.endsWith(".mp4") || clean.endsWith(".webm") || clean.endsWith(".m3u8") ||
+                (durationSeconds != null && durationSeconds > 0L && !UrlSanitizer.isDirectImagePath(clean))
+        }
+
+        if (hdUrl != null && isVideoAsset(hdUrl)) {
+            val h = if (height > 0) height else 720
+            videos += MediaFormatOption(
+                id = "redgifs_hd_$slug",
+                label = "${h}p HD Video (Redgifs)",
+                sublabel = if (hasAudio) "MP4 • HD • Sesli" else "MP4 • HD • GIF",
+                category = MediaCategory.VIDEO,
+                extension = "mp4",
+                resolutionHeight = h,
+                directUrl = hdUrl
+            )
+        }
+        if (sdUrl != null && sdUrl != hdUrl && isVideoAsset(sdUrl)) {
+            val sdH = if (height > 480) 480 else height.coerceAtLeast(360)
+            videos += MediaFormatOption(
+                id = "redgifs_sd_$slug",
+                label = "${sdH}p SD Video (Redgifs)",
+                sublabel = if (hasAudio) "MP4 • SD • Sesli" else "MP4 • SD • GIF",
+                category = MediaCategory.VIDEO,
+                extension = "mp4",
+                resolutionHeight = sdH,
+                directUrl = sdUrl
+            )
+        }
+
+        if (videos.isEmpty()) {
+            val imgUrl = hdUrl ?: sdUrl ?: posterUrl
+            if (imgUrl != null) {
+                images += ImageItem(
+                    id = "redgifs_img_$slug",
+                    url = imgUrl,
+                    label = "Redgifs Görsel${resolutionSuffix(width.takeIf { it > 0 }, height.takeIf { it > 0 })}",
+                    extension = UrlSanitizer.guessImageExtension(imgUrl),
+                    width = width.takeIf { it > 0 },
+                    height = height.takeIf { it > 0 }
+                )
+            }
+        }
+
+        if (videos.isEmpty() && images.isEmpty()) return null
+        return RedgifsDetails(
+            title = title,
+            author = userName?.let { "@$it" },
+            durationSeconds = durationSeconds,
+            posterUrl = posterUrl,
+            videos = videos,
+            images = images
+        )
+    }
+
+    private fun findRedgifsUrlInText(text: String): String? {
+        if (text.isBlank()) return null
+        val cleaned = text.replace("&amp;", "&")
+        return REDGIFS_WATCH_OR_IFR_REGEX.find(cleaned)?.value
+            ?: REDGIFS_CDN_MEDIA_REGEX.find(cleaned)?.value
     }
 
     /**
@@ -893,8 +1033,23 @@ class SocialImageExtractor(
         val webFallback = extractFromWebPage(canonicalUrl, PlatformType.REDDIT)
         val filteredImages = webFallback.imageItems.filterNot { isRedditPlaceholderImage(it.url) }
         val isAgeGate = isRedditAgeGateTitle(webFallback.title)
-        if (webFallback.videoFormats.isEmpty() && (filteredImages.isEmpty() || isAgeGate)) {
-            throw IOException("Reddit yetişkinlere yönelik (18+) veya korumalı içerik: yt-dlp/oturum yedeğine yönlendiriliyor.")
+        if (webFallback.videoFormats.isEmpty()) {
+            val rgCandidate = filteredImages.firstNotNullOfOrNull { findRedgifsUrlInText(it.url) }
+            if (!rgCandidate.isNullOrBlank()) {
+                val rg = runCatching { extractRedgifsDetails(rgCandidate) }.getOrNull()
+                if (rg != null && rg.videos.isNotEmpty()) {
+                    return webFallback.copy(
+                        durationSeconds = rg.durationSeconds ?: webFallback.durationSeconds,
+                        thumbnailUrl = rg.posterUrl ?: filteredImages.firstOrNull()?.url,
+                        videoFormats = rg.videos,
+                        imageItems = filteredImages
+                    )
+                }
+            }
+            val onlyVideoPreview = filteredImages.any { isVideoPreviewImageUrl(it.url) }
+            if (filteredImages.isEmpty() || isAgeGate || onlyVideoPreview) {
+                throw IOException("Reddit yetişkinlere yönelik (18+) veya korumalı video içeriği: yt-dlp/oturum yedeğine yönlendiriliyor.")
+            }
         }
         return webFallback.copy(
             imageItems = filteredImages,
@@ -991,7 +1146,31 @@ class SocialImageExtractor(
                 }
             }
 
-        if (videos.isEmpty() && (images.isEmpty() || isRedditAgeGateTitle(title))) {
+        // Proxy HTML'sinde veya og:image içinde Redgifs linki/poster'ı varsa doğrudan Redgifs API v2 ile MP4 çıkar
+        var proxyDuration: Long? = null
+        if (videos.isEmpty()) {
+            val rgCandidate = findRedgifsUrlInText(html)
+                ?: images.firstNotNullOfOrNull { findRedgifsUrlInText(it.url) }
+            if (!rgCandidate.isNullOrBlank()) {
+                val rg = runCatching { extractRedgifsDetails(rgCandidate) }.getOrNull()
+                if (rg != null && rg.videos.isNotEmpty()) {
+                    rg.videos.forEach { v ->
+                        val u = v.directUrl
+                        if (u != null && seenVideoUrls.add(u)) videos += v
+                    }
+                    proxyDuration = rg.durationSeconds
+                }
+            }
+        }
+
+        // Video çıkarılamadıysa ama HTML/görseller bir video önizlemesine işaret ediyorsa (external-preview / redgifs / v.redd.it),
+        // sahte JPG döndürmek yerine null dön ki yt-dlp devreye girsin!
+        val looksLikeVideoPreviewOnly = videos.isEmpty() && (
+            images.any { isVideoPreviewImageUrl(it.url) } ||
+                html.contains("redgifs.com", ignoreCase = true) ||
+                html.contains("v.redd.it", ignoreCase = true)
+            )
+        if (looksLikeVideoPreviewOnly || (videos.isEmpty() && (images.isEmpty() || isRedditAgeGateTitle(title)))) {
             return null
         }
 
@@ -999,7 +1178,7 @@ class SocialImageExtractor(
             originalUrl = canonicalUrl,
             title = title,
             author = author,
-            durationSeconds = null,
+            durationSeconds = proxyDuration,
             thumbnailUrl = images.firstOrNull()?.url,
             platform = PlatformType.REDDIT,
             videoFormats = videos,
@@ -1036,20 +1215,33 @@ class SocialImageExtractor(
             ?: extractInstagramShortcode(url)
             ?: return extractFromWebPage(resolvedUrl, PlatformType.INSTAGRAM)
 
+        var croppedFallback: ExtractedMedia? = null
+        fun acceptOrDeferCropped(candidate: ExtractedMedia?): ExtractedMedia? {
+            if (candidate == null) return null
+            val hasCroppedOnlyImages = candidate.videoFormats.isEmpty() &&
+                candidate.imageItems.isNotEmpty() &&
+                candidate.imageItems.all { isCroppedInstagramImageUrl(it.url) }
+            if (hasCroppedOnlyImages) {
+                if (croppedFallback == null) croppedFallback = candidate
+                return null
+            }
+            return candidate
+        }
+
         // Katman 1: Canlı doğrulamalı Instagram embed proxy motoru (vxinstagram / eeinstagram)
-        runCatching { extractInstagramViaEmbedProxy(resolvedUrl, shortcode) }
-            .getOrNull()
-            ?.let { return it }
+        acceptOrDeferCropped(
+            runCatching { extractInstagramViaEmbedProxy(resolvedUrl, shortcode) }.getOrNull()
+        )?.let { return it }
 
         // Katman 2: Çerezsiz bot User-Agent HTML çıkarımı (facebookexternalhit / WhatsApp)
-        runCatching { extractInstagramViaBotHtml(resolvedUrl, shortcode) }
-            .getOrNull()
-            ?.let { return it }
+        acceptOrDeferCropped(
+            runCatching { extractInstagramViaBotHtml(resolvedUrl, shortcode) }.getOrNull()
+        )?.let { return it }
 
-        // Katman 3: Instagram Misafir GraphQL API + Resmi Embed sayfası yedeği
-        runCatching { extractInstagramGraphQl(resolvedUrl, shortcode) }
-            .getOrNull()
-            ?.let { return it }
+        // Katman 3: Instagram Misafir GraphQL API + Resmi Embed sayfası yedeği (orijinal dikdörtgen display_url!)
+        acceptOrDeferCropped(
+            runCatching { extractInstagramGraphQl(resolvedUrl, shortcode) }.getOrNull()
+        )?.let { return it }
 
         val embedUrl = "https://www.instagram.com/p/$shortcode/embed/captioned/"
         val html = runCatching { executeGet(embedUrl, DESKTOP_USER_AGENT) }.getOrNull()
@@ -1059,6 +1251,8 @@ class SocialImageExtractor(
             val fromEmbed = runCatching { parseInstagramEmbedHtml(resolvedUrl, embedUrl, html) }.getOrNull()
             if (fromEmbed != null) return fromEmbed
         }
+
+        if (croppedFallback != null) return croppedFallback!!
 
         return extractFromWebPage(resolvedUrl, PlatformType.INSTAGRAM)
     }
@@ -1349,12 +1543,15 @@ class SocialImageExtractor(
                 INSTAGRAM_VIDEO_URL_REGEX.findAll(unescaped).forEach { m ->
                     addSafeVideo(m.groupValues.getOrNull(1))
                 }
-                doc.select("meta[property=og:image:secure_url], meta[property=og:image]").forEach { meta ->
-                    addSafeImage(meta.attr("abs:content").ifBlank { meta.attr("content") }, "Instagram Görsel")
-                }
                 INSTAGRAM_DISPLAY_URL_REGEX.findAll(unescaped).forEach { m ->
                     if (images.size < MAX_WEB_IMAGES) {
                         addSafeImage(m.groupValues.getOrNull(1), "Görsel ${images.size + 1}")
+                    }
+                }
+                doc.select("meta[property=og:image:secure_url], meta[property=og:image]").forEach { meta ->
+                    val ogUrl = meta.attr("abs:content").ifBlank { meta.attr("content") }
+                    if (images.isEmpty() || !isCroppedInstagramImageUrl(ogUrl)) {
+                        addSafeImage(ogUrl, "Instagram Görsel")
                     }
                 }
             }
@@ -1961,11 +2158,12 @@ class SocialImageExtractor(
                     .mapNotNull { it.groupValues.getOrNull(1)?.trim() }
                     .forEach { videoCandidates += it }
 
-                doc.select("meta[property=og:image:secure_url], meta[property=og:image]")
-                    .mapNotNull { it.attr("abs:content").ifBlank { it.attr("content") }.trim().takeIf { u -> u.startsWith("http") } }
-                    .forEach { imageCandidates += it }
+                // Orijinal dikdörtgen display_url'yi kare kırpılmış og:image'dan ÖNCE ekle
                 INSTAGRAM_DISPLAY_URL_REGEX.findAll(unescaped)
                     .mapNotNull { it.groupValues.getOrNull(1)?.trim() }
+                    .forEach { imageCandidates += it }
+                doc.select("meta[property=og:image:secure_url], meta[property=og:image]")
+                    .mapNotNull { it.attr("abs:content").ifBlank { it.attr("content") }.trim().takeIf { u -> u.startsWith("http") } }
                     .forEach { imageCandidates += it }
 
                 if (imageCandidates.isEmpty()) {
@@ -1987,6 +2185,7 @@ class SocialImageExtractor(
                 val safeImages = imageCandidates
                     .mapNotNull { UrlSanitizer.extractFirstValidUrl(it) }
                     .filter { NetworkSecurityGuard.isSafePublicUrl(it) }
+                    .sortedBy { if (isCroppedInstagramImageUrl(it)) 1 else 0 }
                     .distinctBy { canonicalMediaKey(it) }
 
                 if (isReel && safeVideos.isEmpty()) continue
@@ -2181,12 +2380,16 @@ class SocialImageExtractor(
         }
 
         if (images.isEmpty()) {
-            doc.select("img.EmbeddedMediaImage, img[src*=cdninstagram], img[src*=fbcdn]").forEach { img ->
-                val src = img.attr("abs:src").ifBlank { img.attr("src") }
-                addImage(src, if (images.isEmpty()) "Ana Görsel (HD)" else "Fotoğraf ${images.size + 1}")
-            }
             INSTAGRAM_DISPLAY_URL_REGEX.findAll(unescapedHtml).forEach { match ->
-                addImage(match.groupValues[1], if (images.isEmpty()) "Ana Görsel (HD)" else "Fotoğraf ${images.size + 1}")
+                addImage(match.groupValues[1], if (images.isEmpty()) "Orijinal Fotoğraf" else "Fotoğraf ${images.size + 1}")
+            }
+            val domImgUrls = doc.select("img.EmbeddedMediaImage, img[src*=cdninstagram], img[src*=fbcdn]")
+                .map { img -> img.attr("abs:src").ifBlank { img.attr("src") } }
+                .sortedBy { if (isCroppedInstagramImageUrl(it)) 1 else 0 }
+            domImgUrls.forEach { src ->
+                if (images.isEmpty() || !isCroppedInstagramImageUrl(src)) {
+                    addImage(src, if (images.isEmpty()) "Ana Görsel (HD)" else "Fotoğraf ${images.size + 1}")
+                }
             }
         }
 
@@ -2472,6 +2675,8 @@ class SocialImageExtractor(
         private const val MAX_DIRECT_DOWNLOAD_BYTES = 500L * 1024 * 1024
         private const val MAX_WEB_IMAGES = 12
         private const val REDDIT_USER_AGENT = "android:com.ulgentube.app:v1.0 (by /u/ulgentube)"
+        private const val WIN_DESKTOP_USER_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         private const val DESKTOP_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
         private const val FACEBOOK_BOT_USER_AGENT =
@@ -2481,9 +2686,19 @@ class SocialImageExtractor(
 
         private val REDDIT_COMMENTS_ID_REGEX = Regex("""/(?:comments|gallery)/([a-z0-9]+)""", RegexOption.IGNORE_CASE)
         private val REDDIT_SHORT_ID_REGEX = Regex("""^https?://(?:www\.)?redd\.it/([a-z0-9]+)""", RegexOption.IGNORE_CASE)
+        private val REDGIFS_WATCH_OR_IFR_REGEX = Regex(
+            """https?://[^\s"'<>]*redgifs\.com/(?:watch|ifr|i)/([A-Za-z0-9_-]+)""",
+            RegexOption.IGNORE_CASE
+        )
+        private val REDGIFS_CDN_MEDIA_REGEX = Regex(
+            """https?://(?:media|thumbs\d*)\.redgifs\.com/([A-Za-z0-9_-]+?)(?:-(?:mobile|poster|silent|large|small))?\.(?:mp4|jpg|jpeg|webp|png)(?:\?[^\s"'<>]*)?""",
+            RegexOption.IGNORE_CASE
+        )
         private val TWITTER_STATUS_REGEX = Regex("""status(?:es)?/(\d+)""", RegexOption.IGNORE_CASE)
         private val TWITTER_VARIANT_RES_REGEX = Regex("""/(\d{2,4})x(\d{2,4})/""")
-        private val PINIMG_SIZE_REGEX = Regex("""/\d+x/""")
+        private val PINIMG_SIZE_REGEX = Regex("""/\d+x(?:\d+)?(?:_RS)?/""", RegexOption.IGNORE_CASE)
+        private val IG_CROP_PATH_REGEX = Regex("""(?:/|_)c\d+\.\d+\.\d+\.\d+a?(?:/|_|\b)""", RegexOption.IGNORE_CASE)
+        private val IG_SQUARE_RESIZE_REGEX = Regex("""(?:/|_)[sp](\d+)x\1(?:/|_|\b)""", RegexOption.IGNORE_CASE)
         private val INSTAGRAM_SHORTCODE_REGEX = Regex("""(?:instagram\.com)?/(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
         private val INSTAGRAM_GQL_JSON_REGEX = Regex(""""shortcode_media"\s*:\s*(\{.*?"__typename".*?\})\s*[,}]""")
         private val INSTAGRAM_VIDEO_URL_REGEX = Regex(""""video_url"\s*:\s*"(https?:[^"]+)"""")
@@ -2612,6 +2827,56 @@ class SocialImageExtractor(
                 host.endsWith(".redditmedia.com") ||
                 host == "reddit.com" ||
                 host.endsWith(".reddit.com")
+        }
+
+        /**
+         * Verilen URL'nin Redgifs alan adına (`redgifs.com`, `v3.redgifs.com`, `media.redgifs.com`, `thumbs*.redgifs.com`)
+         * ait olup olmadığını kontrol eder.
+         */
+        fun isRedgifsUrl(url: String): Boolean {
+            val lower = url.trim().lowercase(Locale.ROOT)
+            val afterScheme = lower.substringAfter("://", lower)
+            val host = afterScheme.substringBefore('/').substringBefore(':')
+            return host == "redgifs.com" || host.endsWith(".redgifs.com")
+        }
+
+        /**
+         * Redgifs watch/iframe/CDN bağlantısından küçük harfli GIF/video kimliğini (`slug`) ayıklar.
+         */
+        fun extractRedgifsSlug(url: String): String? {
+            val watchMatch = REDGIFS_WATCH_OR_IFR_REGEX.find(url)?.groupValues?.getOrNull(1)
+            if (!watchMatch.isNullOrBlank()) {
+                return watchMatch.substringBefore('.').lowercase(Locale.ROOT)
+            }
+            val cdnMatch = REDGIFS_CDN_MEDIA_REGEX.find(url)?.groupValues?.getOrNull(1)
+            if (!cdnMatch.isNullOrBlank()) {
+                return cdnMatch.lowercase(Locale.ROOT)
+            }
+            return null
+        }
+
+        /**
+         * Bir görsel URL'sinin gerçek fotoğraf yerine harici video/GIF önizleme karesi (`external-preview`, `redgifs`, `v.redd.it`)
+         * olup olmadığını tespit eder.
+         */
+        fun isVideoPreviewImageUrl(url: String): Boolean {
+            val lower = url.lowercase(Locale.ROOT)
+            return lower.contains("external-preview.redd.it") ||
+                lower.contains("redgifs.com") ||
+                lower.contains("v.redd.it") ||
+                lower.contains("gfycat.com")
+        }
+
+        /**
+         * Instagram CDN görsel URL'sinin kare kırpma (`c0.180.1080.1080a`, `stp=c...`, `s640x640`, `p640x640`)
+         * içerip içermediğini tespit eder; orijinal en-boy oranlı `display_url` tercihini sağlar.
+         */
+        fun isCroppedInstagramImageUrl(url: String): Boolean {
+            val lower = url.lowercase(Locale.ROOT)
+            if (!lower.contains("cdninstagram.com") && !lower.contains("fbcdn.net")) return false
+            return IG_CROP_PATH_REGEX.containsMatchIn(lower) ||
+                IG_SQUARE_RESIZE_REGEX.containsMatchIn(lower) ||
+                lower.contains("stp=c")
         }
     }
 }

@@ -10,6 +10,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -123,6 +124,10 @@ fun BrowserScreen(
 
     val sniffedUrls = remember { mutableStateListOf<String>() }
     var showSniffedSheet by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = canGoBack) {
+        webViewRef?.goBack()
+    }
 
     fun navigateTo(rawInput: String) {
         val target = resolveBrowserInput(rawInput)
@@ -328,9 +333,32 @@ fun BrowserScreen(
                         }
 
                         webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: WebResourceRequest?
+                            ): Boolean {
+                                val scheme = request?.url?.scheme?.lowercase() ?: return false
+                                return scheme != "http" && scheme != "https"
+                            }
+
                             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                 super.onPageStarted(view, url, favicon)
                                 if (!url.isNullOrBlank() && url != "about:blank") {
+                                    currentUrl = url
+                                    addressInput = url
+                                    sniffedUrls.clear()
+                                }
+                                canGoBack = view?.canGoBack() == true
+                                canGoForward = view?.canGoForward() == true
+                            }
+
+                            override fun doUpdateVisitedHistory(
+                                view: WebView?,
+                                url: String?,
+                                isReload: Boolean
+                            ) {
+                                super.doUpdateVisitedHistory(view, url, isReload)
+                                if (!url.isNullOrBlank() && url != "about:blank" && url != currentUrl) {
                                     currentUrl = url
                                     addressInput = url
                                     sniffedUrls.clear()
@@ -413,7 +441,12 @@ fun BrowserScreen(
             }
 
             Surface(
-                onClick = { onAnalyzeUrl(currentUrl) },
+                onClick = {
+                    val activeUrl = webViewRef?.url
+                        ?.takeIf { it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true) }
+                        ?: currentUrl
+                    onAnalyzeUrl(activeUrl)
+                },
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.primary,
                 shadowElevation = 6.dp,

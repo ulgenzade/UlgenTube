@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img alt="Sürüm" src="https://img.shields.io/badge/Sürüm-v2.1.0-FF4D8D" />
+  <img alt="Sürüm" src="https://img.shields.io/badge/Sürüm-v2.2.0-FF4D8D" />
   <img alt="Android" src="https://img.shields.io/badge/Android-API%2024%2B-3DDC84?logo=android&logoColor=white" />
   <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?logo=kotlin&logoColor=white" />
   <img alt="Jetpack Compose" src="https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white" />
@@ -27,10 +27,11 @@ Hazır imzalı APK paketlerini [**GitHub Releases**](https://github.com/ulgenzad
 
 | Paket | Önerilen Cihaz |
 | :--- | :--- |
-| **`UlgenTube-v2.1.0-arm64-v8a.apk`** *(Önerilen)* | Modern 64-bit Android telefonların %95+'ı |
-| **`UlgenTube-v2.1.0-armeabi-v7a.apk`** | Eski 32-bit ARM Android cihazlar |
-| **`UlgenTube-v2.1.0-x86_64.apk`** | Emülatörler & 64-bit Intel/AMD tabletler |
-| **`UlgenTube-v2.1.0-universal.apk`** | Tüm mimariler tek pakette |
+| **`UlgenTube-v2.2.0-arm64-v8a.apk`** *(Önerilen)* | Modern 64-bit Android telefonların %95+'ı |
+| **`UlgenTube-v2.2.0-armeabi-v7a.apk`** | Eski 32-bit ARM Android cihazlar |
+| **`UlgenTube-v2.2.0-x86_64.apk`** | Emülatörler & 64-bit Intel/AMD tabletler |
+| **`UlgenTube-v2.2.0-x86.apk`** | 32-bit x86 emülatör & eski cihazlar |
+| **`UlgenTube-v2.2.0-universal.apk`** | Tüm mimariler tek pakette |
 
 ---
 
@@ -47,7 +48,11 @@ Hazır imzalı APK paketlerini [**GitHub Releases**](https://github.com/ulgenzad
 ### Oynatıcı, Stüdyo & Gizlilik
 - **Dahili YouTube Tarzı Video Oynatıcı (Media3 / ExoPlayer)**: Android PiP (Resim İçinde Resim), CC altyazı seçici, kalite/hız/en-boy kontrolleri, çift dokunma atlama, kaldığın yerden devam ve indirmeden canlı önizleme (`▶`).
 - **Mini Müzik Çalar & Ekolayzır**: Kuyruk yönetimi, sonraki/önceki, karıştır/tekrarla, arka planda video sesi çalma, 5 bantlı Ekolayzır/BassBoost ve senkronize LRC şarkı sözleri.
-- **Çevrimdışı FFmpeg Medya Stüdyosu Pro (9 Araç)**: MP3'e çevir, WhatsApp/Discord sıkıştır, GIF oluştur, sesi kaldır, hızlandır/yavaşlat, video kırp, video birleştir, zil sesi olarak kaydet.
+- **Çevrimdışı Evrensel Format Dönüştürücü & FFmpeg Stüdyo Pro (11 Araç)**:
+  - **Görsel Dönüştürücü:** `JPG ↔ PNG ↔ WEBP ↔ BMP ↔ GIF` (Android yerleşik Bitmap motoru ile anında + FFmpeg yedeği, kalite ayarı)
+  - **Video Dönüştürücü:** `MP4 ↔ MKV ↔ WEBM ↔ MOV ↔ AVI ↔ TS` (kayıpsız hızlı `-c copy` remux + otomatik uyumlu re-encode)
+  - **Ses Dönüştürücü:** `MP3 ↔ M4A ↔ AAC ↔ FLAC ↔ WAV ↔ OPUS ↔ OGG` + tek tıkla Zil Sesi kaydetme
+  - **Diğer Stüdyo Araçları:** WhatsApp/Discord sıkıştırma, çözünürlük düşürme, GIF/WebP oluşturma, sesi kaldır, hızlandır/yavaşlat, video kırp, video birleştir, 9:16 / 1:1 / 16:9 en-boy kırpma (hem indirilenlerden hem telefon galerisinden video/fotoğraf/ses seçimi).
 - **Özel Kasa & Uygulama Kilidi**: SHA-256 tuzlu PIN + biyometrik/cihaz kilidi ve `.nomedia` korumalı gizli kasa.
 - **Dahili Tarayıcı & Uygulama İçi Hesap Girişi**: Reklam/yönlendirme korumalı tarayıcı sniffer'ı ve Instagram, YouTube, X, TikTok, Reddit için tam ekran yerel çerez oturumu.
 - **5 Kategorili Ayarlar & Hata Teşhis Günlüğü**: Sadeleştirilmiş alt sayfalar, JSON yedekleme/geri yükleme ve hassas verileri maskeleyen tek tıkla kopyalanabilir/paylaşılabilir `.txt` teşhis raporu.

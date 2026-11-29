@@ -1034,6 +1034,8 @@ class YouTubeInnertubeEngine(
                 output.flush()
                 onProgress(100f, null)
             }
+        } catch (cancel: CancellationException) {
+            throw cancel
         } catch (e: Exception) {
             runCatching { targetFile.delete() }
             throw e

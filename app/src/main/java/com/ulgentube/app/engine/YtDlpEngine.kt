@@ -17,8 +17,11 @@ import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import com.yausername.youtubedl_android.mapper.VideoFormat
 import com.yausername.youtubedl_android.mapper.VideoInfo
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -352,6 +355,17 @@ class YtDlpEngine(
         }
 
         if (primaryAttempt.isFailure) {
+            val failure = primaryAttempt.exceptionOrNull()
+            val errorMsg = failure?.message.orEmpty()
+            val isCancelled = failure is CancellationException ||
+                !coroutineContext.isActive ||
+                errorMsg.contains("cancel", ignoreCase = true) ||
+                errorMsg.contains("destroy", ignoreCase = true) ||
+                errorMsg.contains("interrupt", ignoreCase = true)
+            if (isCancelled) {
+                throw CancellationException("İndirme duraklatıldı veya iptal edildi.")
+            }
+
             // İlk deneme (aria2c, özel format ID veya postprocessor nedeniyle) başarısız olduysa
             // yarım dosyaları temizleyip aria2c'siz, en uyumlu yalın yt-dlp isteğiyle otomatik tekrar dene
             outputDir.listFiles()?.forEach { runCatching { it.delete() } }

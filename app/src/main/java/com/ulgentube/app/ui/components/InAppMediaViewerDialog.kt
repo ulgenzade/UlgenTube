@@ -143,8 +143,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.zIndex
 import androidx.core.view.ViewCompat
@@ -469,7 +467,16 @@ fun InAppMediaViewerOverlay(
     val activity = remember(context) { context.findActivity() }
     val targetWindow = remember(view, activity) { resolveDialogWindow(view) ?: activity?.window }
     val resolvedUri = remember(task.id, task.savedUri, task.savedPath) {
-        MediaUriHelper.resolveTaskUri(context, task)
+        val rawUri = task.savedUri
+        if (rawUri != null &&
+            (rawUri.startsWith("http://", ignoreCase = true) ||
+                rawUri.startsWith("https://", ignoreCase = true)) &&
+            com.ulgentube.app.util.NetworkSecurityGuard.isSafePublicUrl(rawUri)
+        ) {
+            Uri.parse(rawUri)
+        } else {
+            MediaUriHelper.resolveTaskUri(context, task)
+        }
     }
 
     SideEffect {
@@ -533,33 +540,6 @@ fun InAppMediaViewerOverlay(
                 }
             }
         }
-    }
-}
-
-/**
- * İndirilen video ve görselleri uygulama içinde oynatan/görüntüleyen tam ekran diyalog.
- * Geriye dönük uyumluluk için [InAppMediaViewerOverlay] bileşenini saran ince bir [Dialog] sarmalayıcısıdır.
- */
-@Composable
-fun InAppMediaViewerDialog(
-    task: DownloadTask,
-    onOpenExternal: (DownloadTask) -> Unit,
-    onShare: (DownloadTask) -> Unit,
-    onDismiss: () -> Unit
-) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
-    ) {
-        InAppMediaViewerOverlay(
-            task = task,
-            onDismiss = onDismiss,
-            onShare = onShare,
-            onOpenExternal = onOpenExternal
-        )
     }
 }
 

@@ -35,6 +35,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.Calendar
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -54,6 +55,7 @@ class DownloadForegroundService : Service() {
     private val completedCountInSession = AtomicInteger(0)
     private val lastCompletedTask = AtomicReference<DownloadTask?>(null)
     private val lastStartId = AtomicInteger(-1)
+    private val isForegroundStarted = AtomicBoolean(false)
     private val lastNotificationUpdateMs = AtomicLong(0L)
     private val scheduleWaitJob = AtomicReference<Job?>(null)
 
@@ -69,6 +71,9 @@ class DownloadForegroundService : Service() {
         lastStartId.set(startId)
         when (intent?.action) {
             ACTION_CANCEL_TASK -> {
+                if (!isForegroundStarted.get()) {
+                    promoteToForeground(buildInitialNotification())
+                }
                 val taskId = intent.getStringExtra(EXTRA_TASK_ID)
                 if (!taskId.isNullOrBlank()) {
                     serviceScope.launch {
@@ -81,6 +86,9 @@ class DownloadForegroundService : Service() {
             }
 
             ACTION_CANCEL_ALL -> {
+                if (!isForegroundStarted.get()) {
+                    promoteToForeground(buildInitialNotification())
+                }
                 serviceScope.launch {
                     scheduleWaitJob.getAndSet(null)?.cancel()
                     repository.cancelAllActive()
@@ -299,6 +307,7 @@ class DownloadForegroundService : Service() {
             0
         }
         ServiceCompat.startForeground(this, NOTIFICATION_ID_PROGRESS, notification, foregroundType)
+        isForegroundStarted.set(true)
     }
 
     private fun buildInitialNotification(): Notification {
@@ -466,14 +475,16 @@ class DownloadForegroundService : Service() {
 
     override fun onTimeout(startId: Int, fgsType: Int) {
         activeProgressMap.clear()
+        isForegroundStarted.set(false)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf(startId)
         (application as? UlgenTubeApp)?.applicationScope?.launch {
-            runCatching { repository.cancelAllActive() }
+            runCatching { repository.pauseAllActive() }
         }
     }
 
     private fun stopServiceGracefully() {
+        isForegroundStarted.set(false)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         val id = lastStartId.get()
         if (id > 0) {

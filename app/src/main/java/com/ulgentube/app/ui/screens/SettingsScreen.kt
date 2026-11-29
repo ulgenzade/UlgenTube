@@ -248,7 +248,7 @@ fun SettingsScreen(
             }
 
             item(key = "settings_hub_categories") {
-                val diagCount = remember {
+                val diagCount = remember(activePage) {
                     com.ulgentube.app.util.DiagnosticLogManager.getEntryCount(context)
                 }
                 val categories = listOf(

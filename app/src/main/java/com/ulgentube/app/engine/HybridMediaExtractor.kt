@@ -52,24 +52,28 @@ class HybridMediaExtractor(
                 }
             }
 
-            val extracted = when (platform) {
-                PlatformType.DIRECT_IMAGE -> {
+            val extracted = when {
+                SocialImageExtractor.isRedgifsUrl(cleanUrl) -> {
+                    analyzeRedgifsFast(cleanUrl)
+                }
+
+                platform == PlatformType.DIRECT_IMAGE -> {
                     socialImageExtractor.extract(cleanUrl, platform)
                 }
 
-                PlatformType.YOUTUBE -> {
+                platform == PlatformType.YOUTUBE -> {
                     analyzeYouTubeFast(cleanUrl)
                 }
 
-                PlatformType.TWITTER_X -> {
+                platform == PlatformType.TWITTER_X -> {
                     analyzeSocialHybrid(cleanUrl, platform)
                 }
 
-                PlatformType.REDDIT -> {
+                platform == PlatformType.REDDIT -> {
                     analyzeRedditHybrid(cleanUrl)
                 }
 
-                PlatformType.INSTAGRAM -> {
+                platform == PlatformType.INSTAGRAM -> {
                     analyzeInstagramFast(cleanUrl)
                 }
 
@@ -135,12 +139,15 @@ class HybridMediaExtractor(
         }
         val socialResult = socialAttempt.getOrNull()
 
-        // Saf görsel/galeri gönderisi ise yt-dlp'ye düşmeden doğrudan döndür (18+ yer tutucu sayfası hariç)
+        // Saf görsel/galeri gönderisi ise yt-dlp'ye düşmeden doğrudan döndür (18+ yer tutucu veya video önizleme JPG hariç)
         val isRedditAgeGate = socialResult?.title?.let { t ->
             val lower = t.lowercase(java.util.Locale.ROOT)
             lower.contains("yetişkinlere yönelik") || lower.contains("mature content") || lower.contains("over 18")
         } == true
-        if (socialResult != null && !isRedditAgeGate && socialResult.imageItems.isNotEmpty() && socialResult.videoFormats.isEmpty()) {
+        val looksLikeVideoPreview = socialResult?.imageItems?.any {
+            SocialImageExtractor.isVideoPreviewImageUrl(it.url)
+        } == true
+        if (socialResult != null && !isRedditAgeGate && !looksLikeVideoPreview && socialResult.imageItems.isNotEmpty() && socialResult.videoFormats.isEmpty()) {
             return socialResult
         }
 
@@ -159,14 +166,40 @@ class HybridMediaExtractor(
                 secondary = socialResult
             )
             ytResult != null -> ytResult
-            socialResult != null -> socialResult
+            socialResult != null && !isRedditAgeGate && (!looksLikeVideoPreview || socialResult.videoFormats.isNotEmpty()) -> socialResult
             else -> throw IllegalStateException(
                 com.ulgentube.app.util.ErrorMessageSanitizer.sanitize(
                     throwable = ytAttempt.exceptionOrNull() ?: socialAttempt.exceptionOrNull(),
-                    fallback = "Reddit içeriği analiz edilemedi. Bağlantının herkese açık olduğundan emin olun."
+                    fallback = "Reddit içeriği analiz edilemedi. 18+ veya korumalı bir video ise Ayarlar'dan Reddit oturumu açarak tekrar deneyin."
                 )
             )
         }
+    }
+
+    /**
+     * Doğrudan Redgifs bağlantıları için önce resmi Redgifs v2 API motorunu ([SocialImageExtractor])
+     * çalıştırır; başarısız olursa `yt-dlp` yedeğine geçer.
+     */
+    private suspend fun analyzeRedgifsFast(url: String): ExtractedMedia {
+        val apiAttempt = runCatching {
+            socialImageExtractor.extract(url, PlatformType.OTHER)
+        }
+        val apiMedia = apiAttempt.getOrNull()
+        if (apiMedia != null && (apiMedia.videoFormats.isNotEmpty() || apiMedia.imageItems.isNotEmpty())) {
+            return apiMedia
+        }
+        val ytAttempt = runCatching {
+            ytDlpEngine.fetchMediaInfo(url, PlatformType.OTHER)
+        }
+        if (ytAttempt.isSuccess) {
+            return ytAttempt.getOrThrow()
+        }
+        throw IllegalStateException(
+            com.ulgentube.app.util.ErrorMessageSanitizer.sanitize(
+                throwable = ytAttempt.exceptionOrNull() ?: apiAttempt.exceptionOrNull(),
+                fallback = "Redgifs videosu analiz edilemedi. Lütfen bağlantıyı kontrol edip tekrar deneyin."
+            )
+        )
     }
 
     /**

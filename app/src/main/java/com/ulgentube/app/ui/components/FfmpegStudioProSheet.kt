@@ -24,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.AutoFixHigh
@@ -32,11 +33,12 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.GifBox
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Merge
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -85,13 +87,16 @@ import com.ulgentube.app.util.MediaUriHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private val STUDIO_AUDIO_FORMATS = listOf("mp3", "m4a", "aac", "flac")
+private val STUDIO_VIDEO_FORMATS = listOf("mp4", "mkv", "webm", "mov", "avi", "ts")
+private val STUDIO_IMAGE_FORMATS = listOf("jpg", "png", "webp", "bmp", "gif")
+private val STUDIO_IMAGE_QUALITIES = listOf(75, 85, 92, 100)
+private val STUDIO_AUDIO_FORMATS = listOf("mp3", "m4a", "aac", "flac", "wav", "opus", "ogg")
 private val STUDIO_SPEED_OPTIONS = listOf(0.5f, 0.75f, 1.25f, 1.5f, 2.0f, 3.0f, 4.0f)
 private val STUDIO_GIF_FPS_OPTIONS = listOf(8, 12, 15, 24)
 private val STUDIO_GIF_WIDTH_OPTIONS = listOf(320, 480, 640)
 
 /**
- * 9 gelişmiş aksiyonlu FFmpeg Stüdyo Pro alt sayfası.
+ * Geniş format dönüştürme (Video/Görsel/Ses) ve FFmpeg Stüdyo Pro alt sayfası.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -104,7 +109,43 @@ fun FfmpegStudioProSheet(
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    var selectedAction by remember { mutableStateOf(FfmpegStudioAction.TRIM_VIDEO) }
+    val availableActions = remember(task.category) {
+        when (task.category) {
+            MediaCategory.IMAGE -> listOf(FfmpegStudioAction.CONVERT_IMAGE)
+            MediaCategory.AUDIO -> listOf(
+                FfmpegStudioAction.CONVERT_AUDIO,
+                FfmpegStudioAction.EXTRACT_MP3
+            )
+            MediaCategory.VIDEO -> FfmpegStudioAction.entries.filter {
+                it != FfmpegStudioAction.CONVERT_IMAGE
+            }
+        }
+    }
+
+    var selectedAction by remember(task.id, task.category) {
+        mutableStateOf(
+            when (task.category) {
+                MediaCategory.IMAGE -> FfmpegStudioAction.CONVERT_IMAGE
+                MediaCategory.AUDIO -> FfmpegStudioAction.CONVERT_AUDIO
+                MediaCategory.VIDEO -> FfmpegStudioAction.CONVERT_VIDEO
+            }
+        )
+    }
+
+    val currentExt = remember(task.id, task.targetExtension, task.fileName) {
+        task.targetExtension.ifBlank { task.fileName.substringAfterLast('.', "") }.lowercase()
+    }
+
+    // CONVERT_VIDEO seçenekleri
+    var videoFormat by remember(task.id) {
+        mutableStateOf(if (currentExt == "mkv") "mp4" else "mkv")
+    }
+
+    // CONVERT_IMAGE seçenekleri
+    var imageFormat by remember(task.id) {
+        mutableStateOf(if (currentExt == "png") "jpg" else "png")
+    }
+    var imageQuality by remember(task.id) { mutableIntStateOf(92) }
 
     // Video süresi (TRIM_VIDEO RangeSlider için)
     var durationSeconds by remember { mutableFloatStateOf(120f) }
@@ -240,7 +281,7 @@ fun FfmpegStudioProSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                FfmpegStudioAction.entries.forEach { action ->
+                availableActions.forEach { action ->
                     val isSelected = selectedAction == action
                     Surface(
                         onClick = { selectedAction = action },
@@ -330,6 +371,73 @@ fun FfmpegStudioProSheet(
 
                     // Bağlamsal Parametreler
                     when (selectedAction) {
+                        FfmpegStudioAction.CONVERT_VIDEO -> {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                            Text(
+                                text = "Hedef Video Formatı",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                STUDIO_VIDEO_FORMATS.forEach { fmt ->
+                                    StudioOptionChip(
+                                        label = fmt.uppercase(),
+                                        selected = videoFormat == fmt,
+                                        onClick = { videoFormat = fmt }
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "Uyumlu kodeklerde kalite kayıpsız hızlı aktarım (remux), gerekirse otomatik yeniden kodlama yapılır.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        FfmpegStudioAction.CONVERT_IMAGE -> {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                            Text(
+                                text = "Hedef Görsel Formatı",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                STUDIO_IMAGE_FORMATS.forEach { fmt ->
+                                    StudioOptionChip(
+                                        label = fmt.uppercase(),
+                                        selected = imageFormat == fmt,
+                                        onClick = { imageFormat = fmt }
+                                    )
+                                }
+                            }
+                            if (imageFormat == "jpg" || imageFormat == "webp") {
+                                Text(
+                                    text = "Sıkıştırma Kalitesi (%$imageQuality)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    STUDIO_IMAGE_QUALITIES.forEach { q ->
+                                        StudioOptionChip(
+                                            label = "%$q",
+                                            selected = imageQuality == q,
+                                            onClick = { imageQuality = q },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         FfmpegStudioAction.TRIM_VIDEO -> {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                             Row(
@@ -367,17 +475,17 @@ fun FfmpegStudioProSheet(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Row(
+                            FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 STUDIO_AUDIO_FORMATS.forEach { fmt ->
                                     val selected = audioFormat == fmt
                                     StudioOptionChip(
                                         label = fmt.uppercase(),
                                         selected = selected,
-                                        onClick = { audioFormat = fmt },
-                                        modifier = Modifier.weight(1f)
+                                        onClick = { audioFormat = fmt }
                                     )
                                 }
                             }
@@ -615,7 +723,12 @@ fun FfmpegStudioProSheet(
                 onClick = {
                     val mergeUris = mergeCandidates
                         .filter { it.id in selectedMergeIds }
-                        .mapNotNull { it.savedUri ?: it.savedPath }
+                        .mapNotNull {
+                            it.savedUri?.takeIf { u -> u.isNotBlank() }
+                                ?: it.savedPath?.takeIf { p -> p.isNotBlank() }?.let { p ->
+                                    android.net.Uri.fromFile(java.io.File(p)).toString()
+                                }
+                        }
                     val options = FfmpegStudioOptions(
                         trimStartSeconds = trimRange.start,
                         trimEndSeconds = trimRange.endInclusive,
@@ -626,7 +739,10 @@ fun FfmpegStudioProSheet(
                         gifFps = gifFps,
                         gifMaxWidth = gifMaxWidth,
                         useWebp = useWebp,
-                        mergeSourceUris = mergeUris
+                        mergeSourceUris = mergeUris,
+                        videoFormat = videoFormat,
+                        imageFormat = imageFormat,
+                        imageQuality = imageQuality
                     )
                     onRunStudio(task, selectedAction, options)
                 },
@@ -718,10 +834,12 @@ private fun StudioOptionChip(
 }
 
 private fun studioActionIcon(action: FfmpegStudioAction): ImageVector = when (action) {
+    FfmpegStudioAction.CONVERT_VIDEO -> Icons.Rounded.Movie
+    FfmpegStudioAction.CONVERT_IMAGE -> Icons.Rounded.Image
     FfmpegStudioAction.EXTRACT_MP3 -> Icons.Rounded.MusicNote
     FfmpegStudioAction.COMPRESS_WHATSAPP -> Icons.Rounded.Compress
     FfmpegStudioAction.MAKE_GIF -> Icons.Rounded.GifBox
-    FfmpegStudioAction.REMOVE_AUDIO -> Icons.Rounded.VolumeOff
+    FfmpegStudioAction.REMOVE_AUDIO -> Icons.AutoMirrored.Rounded.VolumeOff
     FfmpegStudioAction.TRIM_VIDEO -> Icons.Rounded.ContentCut
     FfmpegStudioAction.MERGE_VIDEOS -> Icons.Rounded.Merge
     FfmpegStudioAction.CONVERT_AUDIO -> Icons.Rounded.AudioFile

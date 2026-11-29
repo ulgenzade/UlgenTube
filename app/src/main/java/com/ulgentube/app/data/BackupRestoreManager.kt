@@ -13,12 +13,14 @@ import com.ulgentube.app.domain.model.EqualizerPreset
 import com.ulgentube.app.domain.model.MediaCategory
 import com.ulgentube.app.domain.model.PlatformType
 import com.ulgentube.app.domain.model.ThemeMode
+import com.ulgentube.app.util.FileNameSanitizer
 import com.ulgentube.app.util.UrlSanitizer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.charset.StandardCharsets
 
@@ -162,11 +164,19 @@ class BackupRestoreManager(
                 ?: throw IOException("Yedekleme dosyası açılamadı.")
 
             val bytes = inputStream.use { input ->
-                val raw = input.readBytes()
-                if (raw.size > MAX_BACKUP_FILE_BYTES) {
-                    throw IllegalArgumentException("Yedekleme dosyası 10 MB boyut sınırını aşıyor.")
+                val buffer = ByteArray(8 * 1024)
+                val out = ByteArrayOutputStream()
+                var totalRead = 0
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read == -1) break
+                    totalRead += read
+                    if (totalRead > MAX_BACKUP_FILE_BYTES) {
+                        throw IOException("Yedekleme dosyası 10 MB boyut sınırını aşıyor.")
+                    }
+                    out.write(buffer, 0, read)
                 }
-                raw
+                out.toByteArray()
             }
             val jsonString = String(bytes, StandardCharsets.UTF_8)
             restoreFromJsonString(jsonString)
@@ -281,6 +291,20 @@ class BackupRestoreManager(
                     ?.let { UrlSanitizer.extractFirstValidUrl(it) }
 
                 val existing = downloadDao.getById(id)
+                val safeExt = obj.optString("targetExtension")
+                    .ifBlank { "mp4" }
+                    .trim()
+                    .lowercase()
+                    .removePrefix(".")
+                    .replace(Regex("[^a-z0-9]"), "")
+                    .ifBlank { "mp4" }
+                val rawFileName = obj.optString("fileName").ifBlank { "$title.$safeExt" }
+                val rawBaseName = rawFileName.substringBeforeLast('.', rawFileName)
+                val rawFileExt = rawFileName.substringAfterLast('.', safeExt).ifBlank { safeExt }
+                val safeFileName = FileNameSanitizer.buildFileName(
+                    rawTitle = rawBaseName,
+                    extension = rawFileExt
+                )
                 val entity = DownloadEntity(
                     id = id,
                     url = safeUrl,
@@ -290,7 +314,7 @@ class BackupRestoreManager(
                     platform = platform,
                     category = category,
                     formatLabel = obj.optString("formatLabel").ifBlank { "Yedek" },
-                    fileName = obj.optString("fileName").ifBlank { "$title.mp4" },
+                    fileName = safeFileName,
                     savedUri = existing?.savedUri,
                     savedPath = existing?.savedPath,
                     fileSizeBytes = obj.optLong("fileSizeBytes", existing?.fileSizeBytes ?: 0L),
@@ -303,7 +327,7 @@ class BackupRestoreManager(
                     directUrl = existing?.directUrl,
                     isAudioExtraction = category == MediaCategory.AUDIO.name,
                     transcodeTargetHeight = existing?.transcodeTargetHeight,
-                    targetExtension = obj.optString("targetExtension").ifBlank { "mp4" },
+                    targetExtension = safeExt,
                     createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
                     lastPlaybackPositionMs = obj.optLong("lastPlaybackPositionMs", 0L).coerceAtLeast(0L),
                     isFavorite = obj.optBoolean("isFavorite", false),

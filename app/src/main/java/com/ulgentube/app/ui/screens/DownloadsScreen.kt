@@ -9,7 +9,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,7 +18,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,25 +29,16 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.Sort
-import androidx.compose.material.icons.rounded.AspectRatio
-import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Compress
-import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DownloadDone
-import androidx.compose.material.icons.rounded.GifBox
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Merge
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -62,13 +51,11 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -80,7 +67,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -91,6 +77,7 @@ import com.ulgentube.app.domain.model.DownloadTask
 import com.ulgentube.app.domain.model.FfmpegStudioAction
 import com.ulgentube.app.domain.model.FfmpegStudioOptions
 import com.ulgentube.app.domain.model.MediaCategory
+import com.ulgentube.app.domain.model.PlatformType
 import com.ulgentube.app.player.MiniPlayerState
 import com.ulgentube.app.ui.components.AppLockOverlay
 import com.ulgentube.app.ui.components.DownloadItemCard
@@ -120,11 +107,6 @@ private enum class DownloadSort(val label: String) {
     TITLE_ASC("A → Z")
 }
 
-private data class StudioTarget(
-    val uri: Uri,
-    val baseName: String
-)
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DownloadsScreen(
@@ -137,7 +119,6 @@ fun DownloadsScreen(
     onClearCompleted: () -> Unit,
     onPlayAudio: (DownloadTask) -> Unit,
     onPreviewMedia: (DownloadTask) -> Unit,
-    onRunFfmpegStudio: (Uri, String, FfmpegStudioAction) -> Unit,
     onRunFfmpegStudioPro: (DownloadTask, FfmpegStudioAction, FfmpegStudioOptions) -> Unit = { _, _, _ -> },
     onPlayAudioQueue: (List<DownloadTask>) -> Unit = {},
     onToggleFavorite: (String) -> Unit = {},
@@ -160,17 +141,45 @@ fun DownloadsScreen(
     var selectedTaskIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showBatchDeleteConfirm by remember { mutableStateOf(false) }
     val isSelectionMode = selectedTaskIds.isNotEmpty()
-    var studioTarget by remember { mutableStateOf<StudioTarget?>(null) }
     var studioProTask by remember { mutableStateOf<DownloadTask?>(null) }
     var showVaultLockOverlay by remember { mutableStateOf(false) }
 
-    val galleryVideoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
+    val galleryMediaPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            studioTarget = StudioTarget(
-                uri = uri,
-                baseName = "ulgentube_studio"
+            val mime = context.contentResolver.getType(uri).orEmpty().lowercase()
+            val displayName = uri.lastPathSegment
+                ?.substringAfterLast('/')
+                ?.substringAfterLast(':')
+                ?.takeIf { it.isNotBlank() }
+                ?: "Galeri Medyası"
+            val extFromName = displayName.substringAfterLast('.', "").lowercase()
+            val detectedCategory = when {
+                mime.startsWith("image/") || extFromName in setOf("jpg", "jpeg", "png", "webp", "bmp", "gif", "avif", "heic") ->
+                    MediaCategory.IMAGE
+                mime.startsWith("audio/") || extFromName in setOf("mp3", "m4a", "aac", "flac", "wav", "opus", "ogg") ->
+                    MediaCategory.AUDIO
+                else -> MediaCategory.VIDEO
+            }
+            val defaultExt = when (detectedCategory) {
+                MediaCategory.IMAGE -> extFromName.ifBlank { "jpg" }
+                MediaCategory.AUDIO -> extFromName.ifBlank { "mp3" }
+                MediaCategory.VIDEO -> extFromName.ifBlank { "mp4" }
+            }
+            studioProTask = DownloadTask(
+                id = "gallery_${uri.hashCode()}_${System.currentTimeMillis()}",
+                url = uri.toString(),
+                title = displayName.substringBeforeLast('.', displayName),
+                author = null,
+                thumbnailUrl = null,
+                platform = PlatformType.OTHER,
+                category = detectedCategory,
+                formatLabel = "Cihaz Medyası",
+                fileName = "ulgentube_studio.$defaultExt",
+                targetExtension = defaultExt,
+                savedUri = uri.toString(),
+                status = DownloadStatus.COMPLETED
             )
         }
     }
@@ -461,7 +470,7 @@ fun DownloadsScreen(
                 Surface(
                     onClick = {
                         if (!studioBusy) {
-                            galleryVideoPicker.launch("video/*")
+                            galleryMediaPicker.launch(arrayOf("video/*", "image/*", "audio/*"))
                         }
                     },
                     shape = RoundedCornerShape(10.dp),
@@ -481,13 +490,13 @@ fun DownloadsScreen(
                         } else {
                             Icon(
                                 imageVector = Icons.Rounded.AutoFixHigh,
-                                contentDescription = "FFmpeg Stüdyo",
+                                contentDescription = "Stüdyo ve Format Dönüştürücü",
                                 tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
                         Text(
-                            text = "Stüdyo",
+                            text = "Çevir / Stüdyo",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurface
@@ -795,7 +804,14 @@ fun DownloadsScreen(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        if (filteredDownloads.isEmpty()) {
+        if (selectedFilter == DownloadFilter.VAULT && !isVaultUnlocked) {
+            LockedVaultPlaceholder(
+                onUnlockClick = { showVaultLockOverlay = true },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            )
+        } else if (filteredDownloads.isEmpty()) {
             EmptyDownloadsPlaceholder(
                 filter = selectedFilter,
                 hasSearchQuery = searchQuery.isNotBlank(),
@@ -921,28 +937,6 @@ fun DownloadsScreen(
             )
         }
     }
-
-    // FFmpeg Medya Stüdyosu BottomSheet (Galeriden seçilen harici videolar için)
-    val activeStudioTarget = studioTarget
-    if (activeStudioTarget != null) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { studioTarget = null },
-            sheetState = sheetState,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-            containerColor = MaterialTheme.colorScheme.surface
-        ) {
-            FfmpegStudioBottomSheetContent(
-                baseName = activeStudioTarget.baseName,
-                busy = studioBusy,
-                onSelectAction = { action ->
-                    studioTarget = null
-                    onRunFfmpegStudio(activeStudioTarget.uri, activeStudioTarget.baseName, action)
-                },
-                onDismiss = { studioTarget = null }
-            )
-        }
-    }
 }
 
 /**
@@ -1023,126 +1017,65 @@ internal fun DeleteDownloadConfirmDialog(
 }
 
 @Composable
-private fun FfmpegStudioBottomSheetContent(
-    baseName: String,
-    busy: Boolean,
-    onSelectAction: (FfmpegStudioAction) -> Unit,
-    onDismiss: () -> Unit
+private fun LockedVaultPlaceholder(
+    onUnlockClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(androidx.compose.foundation.rememberScrollState())
-            .navigationBarsPadding()
-            .padding(horizontal = 20.dp)
-            .padding(bottom = 22.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+    Box(
+        modifier = modifier.padding(32.dp),
+        contentAlignment = Alignment.Center
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.weight(1f)
+            Column(
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .size(56.dp)
+                        .clip(RoundedCornerShape(16.dp))
                         .background(MaterialTheme.colorScheme.primaryContainer),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.AutoFixHigh,
+                        imageVector = Icons.Rounded.Lock,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(21.dp)
+                        modifier = Modifier.size(28.dp)
                     )
                 }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "FFmpeg Medya Stüdyosu",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = baseName,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            IconButton(onClick = onDismiss) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "Kapat",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                Text(
+                    text = "Özel Kasa Kilitli",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center
                 )
-            }
-        }
-
-        FfmpegStudioAction.entries.forEach { action ->
-            val icon: ImageVector = when (action) {
-                FfmpegStudioAction.EXTRACT_MP3 -> Icons.Rounded.MusicNote
-                FfmpegStudioAction.COMPRESS_WHATSAPP -> Icons.Rounded.Compress
-                FfmpegStudioAction.MAKE_GIF -> Icons.Rounded.GifBox
-                FfmpegStudioAction.REMOVE_AUDIO -> Icons.Rounded.VolumeOff
-                FfmpegStudioAction.TRIM_VIDEO -> Icons.Rounded.ContentCut
-                FfmpegStudioAction.MERGE_VIDEOS -> Icons.Rounded.Merge
-                FfmpegStudioAction.CONVERT_AUDIO -> Icons.Rounded.AudioFile
-                FfmpegStudioAction.CHANGE_SPEED -> Icons.Rounded.Speed
-                FfmpegStudioAction.CROP_ASPECT -> Icons.Rounded.AspectRatio
-            }
-
-            Surface(
-                onClick = { if (!busy) onSelectAction(action) },
-                enabled = !busy,
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                Text(
+                    text = "Gizlenen medya dosyalarını görüntülemek için Özel Kasa kilidini açın.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                Button(
+                    onClick = onUnlockClick,
+                    shape = RoundedCornerShape(12.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = action.displayName,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = action.description,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Lock,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Kilidi Aç",
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
         }

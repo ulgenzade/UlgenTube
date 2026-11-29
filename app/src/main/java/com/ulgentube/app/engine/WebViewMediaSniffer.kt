@@ -139,8 +139,12 @@ object WebViewMediaSniffer {
 
                                 val allVideos = (domVideos + interceptedVideos).distinct()
                                     .filter { NetworkSecurityGuard.isSafePublicUrl(it) }
-                                val allImages = (domImages + interceptedImages).distinct()
+                                val rawAllImages = (domImages + interceptedImages).distinct()
                                     .filter { NetworkSecurityGuard.isSafePublicUrl(it) }
+                                val uncroppedImages = rawAllImages.filterNot {
+                                    SocialImageExtractor.isCroppedInstagramImageUrl(it)
+                                }
+                                val allImages = uncroppedImages.ifEmpty { rawAllImages }
 
                                 if (allVideos.isEmpty() && allImages.isEmpty()) {
                                     finishWith(null)

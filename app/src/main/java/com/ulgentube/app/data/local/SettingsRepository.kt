@@ -220,16 +220,42 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun restoreFromSettings(settings: com.ulgentube.app.domain.model.AppSettings) {
         context.settingsDataStore.edit { prefs ->
+            prefs[Keys.THEME_MODE] = settings.themeMode.name
+            prefs[Keys.DYNAMIC_COLOR] = settings.dynamicColor
+            prefs[Keys.DEFAULT_VIDEO_QUALITY] = settings.defaultVideoQuality
+            prefs[Keys.DEFAULT_AUDIO_FORMAT] = settings.defaultAudioFormat
+            prefs[Keys.USE_ARIA2C] = settings.useAria2c
+            prefs[Keys.AUTO_DETECT_CLIPBOARD] = settings.autoDetectClipboard
+            prefs[Keys.EMBED_THUMBNAIL] = settings.embedThumbnail
+            prefs[Keys.SPONSOR_BLOCK_ENABLED] = settings.sponsorBlockEnabled
+            prefs[Keys.EMBED_CHAPTERS] = settings.embedChapters
+            prefs[Keys.WIFI_ONLY] = settings.wifiOnly
+            prefs[Keys.ZERO_FRICTION_SHARE_MODE] = settings.zeroFrictionShareMode
+            prefs[Keys.PLATFORM_SUBFOLDERS] = settings.platformSubfolders
+            prefs[Keys.FILE_NAME_TEMPLATE] = settings.fileNameTemplate.trim().ifBlank { "{title}" }
+            prefs[Keys.COOKIES_ENABLED] = settings.cookiesEnabled
+            prefs[Keys.PARALLEL_DOWNLOAD_ENABLED] = settings.parallelDownloadEnabled
+            prefs[Keys.PARALLEL_CONNECTION_COUNT] = settings.parallelConnectionCount.coerceIn(1, 16)
+            prefs[Keys.MAX_CONCURRENT_DOWNLOADS] = settings.maxConcurrentDownloads.coerceIn(1, 4)
             prefs[Keys.MAX_DOWNLOAD_SPEED_KBPS] = settings.maxDownloadSpeedKbps.coerceAtLeast(0)
             prefs[Keys.SCHEDULED_DOWNLOAD_ENABLED] = settings.scheduledDownloadEnabled
             prefs[Keys.SCHEDULE_START_HOUR] = settings.scheduleStartHour.coerceIn(0, 23)
             prefs[Keys.SCHEDULE_END_HOUR] = settings.scheduleEndHour.coerceIn(0, 23)
             prefs[Keys.PO_TOKEN_ENABLED] = settings.poTokenEnabled
+            if (settings.cachedPoToken.isNullOrBlank()) {
+                prefs.remove(Keys.CACHED_PO_TOKEN)
+            } else {
+                prefs[Keys.CACHED_PO_TOKEN] = settings.cachedPoToken
+            }
+            if (settings.cachedVisitorData.isNullOrBlank()) {
+                prefs.remove(Keys.CACHED_VISITOR_DATA)
+            } else {
+                prefs[Keys.CACHED_VISITOR_DATA] = settings.cachedVisitorData
+            }
             prefs[Keys.AUTO_FETCH_LYRICS] = settings.autoFetchLyrics
+            prefs[Keys.APP_LOCK_ENABLED] = settings.appLockEnabled
             prefs[Keys.EQUALIZER_PRESET] = settings.equalizerPreset.name
-            prefs[Keys.PARALLEL_DOWNLOAD_ENABLED] = settings.parallelDownloadEnabled
-            prefs[Keys.PARALLEL_CONNECTION_COUNT] = settings.parallelConnectionCount.coerceIn(1, 16)
-            prefs[Keys.MAX_CONCURRENT_DOWNLOADS] = settings.maxConcurrentDownloads.coerceIn(1, 4)
+            prefs[Keys.PREFERRED_DUB_LANG] = settings.preferredDubLang.trim().lowercase()
         }
     }
 }

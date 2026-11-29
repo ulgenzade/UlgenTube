@@ -50,40 +50,54 @@ class LocalFfmpegProcessor(
 
         try {
             onProgress(0.05f)
-            val ffmpegBinary = resolveFfmpegBinary()
-                ?: throw IllegalStateException(
-                    "FFmpeg motoru henüz hazır değil. Lütfen birkaç saniye bekleyip tekrar deneyin."
-                )
-
             val resolvedName = outputBaseName?.takeIf { it.isNotBlank() }
                 ?: queryDisplayName(inputUri)?.substringBeforeLast('.')
                 ?: "ulgentube_studio"
 
             val spec = buildSpecForAction(action, options, jobDir)
 
-            if (action == FfmpegStudioAction.MERGE_VIDEOS) {
-                executeMergeAction(
-                    ffmpegPath = ffmpegBinary.absolutePath,
-                    primaryInputUri = inputUri,
-                    options = options,
-                    jobDir = jobDir,
+            if (action == FfmpegStudioAction.CONVERT_IMAGE) {
+                val inputFile = File(jobDir, "input")
+                copyUriToFileWithLimit(inputUri, inputFile, MAX_INPUT_FILE_BYTES)
+                onProgress(0.30f)
+                executeImageConvertAction(
+                    inputFile = inputFile,
                     outputFile = spec.outputFile,
+                    targetExt = spec.extension,
+                    quality = options.imageQuality.coerceIn(50, 100),
+                    jobDir = jobDir,
                     onProgress = onProgress
                 )
             } else {
-                val inputFile = File(jobDir, "input")
-                copyUriToFileWithLimit(inputUri, inputFile, MAX_INPUT_FILE_BYTES)
-                onProgress(0.25f)
+                val ffmpegBinary = resolveFfmpegBinary()
+                    ?: throw IllegalStateException(
+                        "FFmpeg motoru henüz hazır değil. Lütfen birkaç saniye bekleyip tekrar deneyin."
+                    )
 
-                executeSingleInputAction(
-                    ffmpegPath = ffmpegBinary.absolutePath,
-                    inputPath = inputFile.absolutePath,
-                    outputFile = spec.outputFile,
-                    action = action,
-                    options = options,
-                    jobDir = jobDir,
-                    onProgress = onProgress
-                )
+                if (action == FfmpegStudioAction.MERGE_VIDEOS) {
+                    executeMergeAction(
+                        ffmpegPath = ffmpegBinary.absolutePath,
+                        primaryInputUri = inputUri,
+                        options = options,
+                        jobDir = jobDir,
+                        outputFile = spec.outputFile,
+                        onProgress = onProgress
+                    )
+                } else {
+                    val inputFile = File(jobDir, "input")
+                    copyUriToFileWithLimit(inputUri, inputFile, MAX_INPUT_FILE_BYTES)
+                    onProgress(0.25f)
+
+                    executeSingleInputAction(
+                        ffmpegPath = ffmpegBinary.absolutePath,
+                        inputPath = inputFile.absolutePath,
+                        outputFile = spec.outputFile,
+                        action = action,
+                        options = options,
+                        jobDir = jobDir,
+                        onProgress = onProgress
+                    )
+                }
             }
 
             onProgress(0.92f)
@@ -148,14 +162,24 @@ class LocalFfmpegProcessor(
         val endSec = clipEndSeconds?.takeIf { it > (startSec ?: 0L) }
         val hasClip = startSec != null || endSec != null
 
+        val ext = targetExtension.lowercase(java.util.Locale.ROOT)
+
         // 0) ÖNCELİKLİ YOL: Android Native MediaMuxer (Snaptube / NewPipe mimarisi!)
         // Android 10+ (targetSdk=35) SELinux W^X kısıtına takılmaz, FFmpeg binary gerektirmez,
-        // 1080p60/2K/4K video + ses akışlarını <1 saniyede kayıpsız birleştirir.
-        val isNativeMuxEligible = !isAudioOnly && videoFile != null && !hasClip &&
+        // 1080p60/2K/4K video+ses birleştirme ve zaman aralığı kırpma (video veya M4A ses) işlemlerini
+        // <1 saniyede kayıpsız olarak gerçekleştirir.
+        val isNativeVideoEligible = !isAudioOnly && videoFile != null &&
             (transcodeTargetHeight == null || transcodeTargetHeight <= 0)
-        if (isNativeMuxEligible && videoFile != null) {
+        val isNativeAudioClipEligible = (isAudioOnly || videoFile == null) && ext == "m4a"
+        if (isNativeVideoEligible || isNativeAudioClipEligible) {
             val nativeAttempt = runCatching {
-                muxWithAndroidMediaMuxer(videoFile, audioFile, outputFile)
+                muxWithAndroidMediaMuxer(
+                    videoFile = if (isAudioOnly) null else videoFile,
+                    audioFile = audioFile,
+                    outputFile = outputFile,
+                    clipStartSeconds = startSec,
+                    clipEndSeconds = endSec
+                )
             }
             if (nativeAttempt.isSuccess) {
                 return@withContext nativeAttempt.getOrThrow()
@@ -169,9 +193,11 @@ class LocalFfmpegProcessor(
                     summary = "Native MediaMuxer başarısız, FFmpeg yedeğine düşüldü",
                     throwable = nativeAttempt.exceptionOrNull(),
                     metadata = mapOf(
-                        "videoBytes" to videoFile.length().toString(),
+                        "videoBytes" to (videoFile?.length()?.toString() ?: "0"),
                         "audioBytes" to audioFile.length().toString(),
-                        "targetExt" to targetExtension
+                        "targetExt" to targetExtension,
+                        "clipStart" to (startSec?.toString() ?: ""),
+                        "clipEnd" to (endSec?.toString() ?: "")
                     )
                 )
                 runCatching { outputFile.delete() }
@@ -184,17 +210,17 @@ class LocalFfmpegProcessor(
             )
 
         fun MutableList<String>.addClipInputArgs() {
-            if (startSec != null && startSec > 0L) {
+            val effectiveStart = startSec ?: 0L
+            if (effectiveStart > 0L) {
                 add("-ss")
-                add(startSec.toString())
+                add(effectiveStart.toString())
             }
-            if (endSec != null) {
-                add("-to")
-                add(endSec.toString())
+            if (endSec != null && endSec > effectiveStart) {
+                add("-t")
+                add((endSec - effectiveStart).toString())
             }
         }
 
-        val ext = targetExtension.lowercase(java.util.Locale.ROOT)
         val bitrate = "${audioBitrateKbps.coerceIn(96, 320)}k"
 
         if (isAudioOnly || videoFile == null) {
@@ -376,31 +402,35 @@ class LocalFfmpegProcessor(
 
     /**
      * Android yerleşik [android.media.MediaExtractor] ve [android.media.MediaMuxer] API'si ile
-     * video + ses akışlarını harici binary ve SELinux W^X kısıtına takılmadan, kalite kayıpsız
-     * ve sıfır yeniden kodlama ile birleştirir (Snaptube / NewPipe mimarisi).
+     * video + ses akışlarını (ve opsiyonel başlangıç/bitiş kırpma aralığını) harici binary ve
+     * SELinux W^X kısıtına takılmadan, kalite kayıpsız ve sıfır yeniden kodlama ile birleştirir/kırpar.
      */
     private fun muxWithAndroidMediaMuxer(
-        videoFile: File,
+        videoFile: File?,
         audioFile: File,
-        outputFile: File
+        outputFile: File,
+        clipStartSeconds: Long? = null,
+        clipEndSeconds: Long? = null
     ): File {
-        val videoExtractor = android.media.MediaExtractor()
+        val videoExtractor = if (videoFile != null) android.media.MediaExtractor() else null
         val audioExtractor = android.media.MediaExtractor()
         var muxer: android.media.MediaMuxer? = null
 
         try {
-            videoExtractor.setDataSource(videoFile.absolutePath)
+            videoExtractor?.setDataSource(videoFile!!.absolutePath)
             audioExtractor.setDataSource(audioFile.absolutePath)
 
             var videoTrackIndex = -1
             var videoFormat: android.media.MediaFormat? = null
-            for (i in 0 until videoExtractor.trackCount) {
-                val fmt = videoExtractor.getTrackFormat(i)
-                val mime = fmt.getString(android.media.MediaFormat.KEY_MIME) ?: ""
-                if (mime.startsWith("video/")) {
-                    videoTrackIndex = i
-                    videoFormat = fmt
-                    break
+            if (videoExtractor != null) {
+                for (i in 0 until videoExtractor.trackCount) {
+                    val fmt = videoExtractor.getTrackFormat(i)
+                    val mime = fmt.getString(android.media.MediaFormat.KEY_MIME) ?: ""
+                    if (mime.startsWith("video/")) {
+                        videoTrackIndex = i
+                        videoFormat = fmt
+                        break
+                    }
                 }
             }
 
@@ -416,12 +446,15 @@ class LocalFfmpegProcessor(
                 }
             }
 
-            if (videoTrackIndex < 0 || videoFormat == null || audioTrackIndex < 0 || audioFormat == null) {
-                throw IOException("MediaExtractor geçerli video/ses akışı bulamadı.")
+            if (videoFile != null && (videoTrackIndex < 0 || videoFormat == null)) {
+                throw IOException("MediaExtractor geçerli video akışı bulamadı.")
+            }
+            if (videoFile == null && (audioTrackIndex < 0 || audioFormat == null)) {
+                throw IOException("MediaExtractor geçerli ses akışı bulamadı.")
             }
 
-            val videoMime = (videoFormat.getString(android.media.MediaFormat.KEY_MIME) ?: "").lowercase(Locale.ROOT)
-            val audioMime = (audioFormat.getString(android.media.MediaFormat.KEY_MIME) ?: "").lowercase(Locale.ROOT)
+            val videoMime = (videoFormat?.getString(android.media.MediaFormat.KEY_MIME) ?: "").lowercase(Locale.ROOT)
+            val audioMime = (audioFormat?.getString(android.media.MediaFormat.KEY_MIME) ?: "").lowercase(Locale.ROOT)
             val needsWebm = videoMime.contains("vp8") || videoMime.contains("vp9") || audioMime.contains("opus") || audioMime.contains("vorbis")
 
             val actualOutput: File
@@ -436,20 +469,41 @@ class LocalFfmpegProcessor(
 
             if (actualOutput.exists()) actualOutput.delete()
 
-            videoExtractor.selectTrack(videoTrackIndex)
-            audioExtractor.selectTrack(audioTrackIndex)
+            if (videoExtractor != null && videoTrackIndex >= 0) {
+                videoExtractor.selectTrack(videoTrackIndex)
+            }
+            val hasAudioTrack = audioTrackIndex >= 0 && audioFormat != null
+            if (hasAudioTrack) {
+                audioExtractor.selectTrack(audioTrackIndex)
+            }
 
-            val videoMaxSize = runCatching { videoFormat.getInteger(android.media.MediaFormat.KEY_MAX_INPUT_SIZE) }.getOrDefault(0)
-            val audioMaxSize = runCatching { audioFormat.getInteger(android.media.MediaFormat.KEY_MAX_INPUT_SIZE) }.getOrDefault(0)
+            val videoMaxSize = videoFormat?.let {
+                runCatching { it.getInteger(android.media.MediaFormat.KEY_MAX_INPUT_SIZE) }.getOrDefault(0)
+            } ?: 0
+            val audioMaxSize = audioFormat?.let {
+                runCatching { it.getInteger(android.media.MediaFormat.KEY_MAX_INPUT_SIZE) }.getOrDefault(0)
+            } ?: 0
             val bufferCapacity = maxOf(4 * 1024 * 1024, videoMaxSize, audioMaxSize).coerceAtMost(16 * 1024 * 1024)
 
             muxer = android.media.MediaMuxer(actualOutput.absolutePath, muxerFormat)
-            val outVideoTrack = muxer.addTrack(videoFormat)
-            val outAudioTrack = muxer.addTrack(audioFormat)
+            val rotationDegrees = videoFormat?.let {
+                runCatching { it.getInteger(android.media.MediaFormat.KEY_ROTATION) }.getOrNull()
+            }
+            if (rotationDegrees != null && rotationDegrees in setOf(0, 90, 180, 270)) {
+                runCatching { muxer.setOrientationHint(rotationDegrees) }
+            }
+            val outVideoTrack = if (videoFormat != null) muxer.addTrack(videoFormat) else -1
+            val outAudioTrack = if (hasAudioTrack) muxer.addTrack(audioFormat!!) else -1
             muxer.start()
 
             val buffer = java.nio.ByteBuffer.allocateDirect(bufferCapacity)
             val bufferInfo = android.media.MediaCodec.BufferInfo()
+
+            val startUs = (clipStartSeconds ?: 0L).coerceAtLeast(0L) * 1_000_000L
+            val endUs = clipEndSeconds?.takeIf { it > (clipStartSeconds ?: 0L) }
+                ?.let { it * 1_000_000L }
+                ?: Long.MAX_VALUE
+            val hasClip = startUs > 0L || endUs < Long.MAX_VALUE
 
             fun mapExtractorFlags(rawFlags: Int): Int {
                 return if ((rawFlags and android.media.MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
@@ -459,30 +513,84 @@ class LocalFfmpegProcessor(
                 }
             }
 
-            // Video örneklerini kopyala
-            while (true) {
-                buffer.clear()
-                val sampleSize = videoExtractor.readSampleData(buffer, 0)
-                if (sampleSize < 0) break
-                bufferInfo.offset = 0
-                bufferInfo.size = sampleSize
-                bufferInfo.presentationTimeUs = videoExtractor.sampleTime.coerceAtLeast(0L)
-                bufferInfo.flags = mapExtractorFlags(videoExtractor.sampleFlags)
-                muxer.writeSampleData(outVideoTrack, buffer, bufferInfo)
-                videoExtractor.advance()
+            var baseTimestampUs = startUs
+            var writtenSamples = 0
+
+            // 1) Video örneklerini kopyala (kırpma varsa önceki keyframe'e hizala ve ses için baseTimestampUs belirle)
+            if (videoExtractor != null && outVideoTrack >= 0) {
+                if (startUs > 0L) {
+                    videoExtractor.seekTo(startUs, android.media.MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                }
+                var firstVideoSample = true
+                var lastWrittenPts = -1L
+                while (true) {
+                    buffer.clear()
+                    val sampleSize = videoExtractor.readSampleData(buffer, 0)
+                    if (sampleSize < 0) break
+                    val sampleTimeUs = videoExtractor.sampleTime
+                    if (sampleTimeUs < 0L) {
+                        videoExtractor.advance()
+                        continue
+                    }
+                    if (firstVideoSample) {
+                        firstVideoSample = false
+                        baseTimestampUs = if (hasClip) sampleTimeUs.coerceAtLeast(0L) else 0L
+                    }
+                    if (hasClip && sampleTimeUs > endUs) break
+                    val adjustedPts = (sampleTimeUs - baseTimestampUs).coerceAtLeast(0L)
+                    bufferInfo.offset = 0
+                    bufferInfo.size = sampleSize
+                    bufferInfo.presentationTimeUs = if (adjustedPts <= lastWrittenPts) lastWrittenPts + 1L else adjustedPts
+                    lastWrittenPts = bufferInfo.presentationTimeUs
+                    bufferInfo.flags = mapExtractorFlags(videoExtractor.sampleFlags)
+                    muxer.writeSampleData(outVideoTrack, buffer, bufferInfo)
+                    writtenSamples++
+                    videoExtractor.advance()
+                }
             }
 
-            // Ses örneklerini kopyala
-            while (true) {
-                buffer.clear()
-                val sampleSize = audioExtractor.readSampleData(buffer, 0)
-                if (sampleSize < 0) break
-                bufferInfo.offset = 0
-                bufferInfo.size = sampleSize
-                bufferInfo.presentationTimeUs = audioExtractor.sampleTime.coerceAtLeast(0L)
-                bufferInfo.flags = mapExtractorFlags(audioExtractor.sampleFlags)
-                muxer.writeSampleData(outAudioTrack, buffer, bufferInfo)
-                audioExtractor.advance()
+            // 2) Ses örneklerini kopyala (video kırpıldıysa aynı baseTimestampUs noktasına hizala)
+            if (hasAudioTrack && outAudioTrack >= 0) {
+                if (baseTimestampUs > 0L) {
+                    audioExtractor.seekTo(baseTimestampUs, android.media.MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                }
+                var firstAudioSample = true
+                var audioBaseUs = baseTimestampUs
+                var lastWrittenAudioPts = -1L
+                while (true) {
+                    buffer.clear()
+                    val sampleSize = audioExtractor.readSampleData(buffer, 0)
+                    if (sampleSize < 0) break
+                    val sampleTimeUs = audioExtractor.sampleTime
+                    if (sampleTimeUs < 0L) {
+                        audioExtractor.advance()
+                        continue
+                    }
+                    if (hasClip && sampleTimeUs < baseTimestampUs - 50_000L) {
+                        audioExtractor.advance()
+                        continue
+                    }
+                    if (firstAudioSample) {
+                        firstAudioSample = false
+                        if (videoExtractor == null) {
+                            audioBaseUs = if (hasClip) sampleTimeUs.coerceAtLeast(0L) else 0L
+                        }
+                    }
+                    if (hasClip && sampleTimeUs > endUs) break
+                    val adjustedPts = (sampleTimeUs - audioBaseUs).coerceAtLeast(0L)
+                    bufferInfo.offset = 0
+                    bufferInfo.size = sampleSize
+                    bufferInfo.presentationTimeUs = if (adjustedPts <= lastWrittenAudioPts) lastWrittenAudioPts + 1L else adjustedPts
+                    lastWrittenAudioPts = bufferInfo.presentationTimeUs
+                    bufferInfo.flags = mapExtractorFlags(audioExtractor.sampleFlags)
+                    muxer.writeSampleData(outAudioTrack, buffer, bufferInfo)
+                    writtenSamples++
+                    audioExtractor.advance()
+                }
+            }
+
+            if (writtenSamples <= 0) {
+                throw IOException("Seçilen zaman aralığında kopyalanacak medya verisi bulunamadı.")
             }
 
             muxer.stop()
@@ -495,7 +603,7 @@ class LocalFfmpegProcessor(
             return actualOutput
         } finally {
             runCatching { muxer?.release() }
-            runCatching { videoExtractor.release() }
+            runCatching { videoExtractor?.release() }
             runCatching { audioExtractor.release() }
         }
     }
@@ -505,10 +613,10 @@ class LocalFfmpegProcessor(
     private fun resolveFfmpegBinary(): File? {
         val nativeDir = context.applicationInfo.nativeLibraryDir
         val candidates = listOf(
-            File(context.noBackupFilesDir, "youtubedl-android/packages/ffmpeg/usr/bin/ffmpeg"),
-            File(context.filesDir, "youtubedl-android/packages/ffmpeg/usr/bin/ffmpeg"),
+            File(nativeDir, "libffmpeg.so"),
             File(nativeDir, "ffmpeg"),
-            File(nativeDir, "libffmpeg.so")
+            File(context.noBackupFilesDir, "youtubedl-android/packages/ffmpeg/usr/bin/ffmpeg"),
+            File(context.filesDir, "youtubedl-android/packages/ffmpeg/usr/bin/ffmpeg")
         )
         return candidates.firstOrNull { file ->
             file.exists() && file.isFile && (file.canExecute() || file.setExecutable(true))
@@ -540,18 +648,29 @@ class LocalFfmpegProcessor(
     ) {
         onProgress(0.45f)
         when (action) {
+            FfmpegStudioAction.CONVERT_VIDEO -> {
+                executeVideoConvertAction(
+                    ffmpegPath = ffmpegPath,
+                    inputPath = inputPath,
+                    outputFile = outputFile,
+                    targetExt = normalizeVideoExtension(options.videoFormat),
+                    jobDir = jobDir
+                )
+            }
+
             FfmpegStudioAction.TRIM_VIDEO -> {
                 val startSec = options.trimStartSeconds.coerceAtLeast(0f)
                 val endSec = options.trimEndSeconds.takeIf { it > startSec }
+                val durationSec = endSec?.let { (it - startSec).coerceAtLeast(0.1f) }
 
                 val fastCopyArgs = mutableListOf(ffmpegPath, "-y").apply {
                     if (startSec > 0f) {
                         add("-ss")
                         add(formatSeconds(startSec))
                     }
-                    if (endSec != null) {
-                        add("-to")
-                        add(formatSeconds(endSec))
+                    if (durationSec != null) {
+                        add("-t")
+                        add(formatSeconds(durationSec))
                     }
                     addAll(listOf("-i", inputPath, "-c", "copy", "-movflags", "+faststart", outputFile.absolutePath))
                 }
@@ -565,9 +684,9 @@ class LocalFfmpegProcessor(
                             add("-ss")
                             add(formatSeconds(startSec))
                         }
-                        if (endSec != null) {
-                            add("-to")
-                            add(formatSeconds(endSec))
+                        if (durationSec != null) {
+                            add("-t")
+                            add(formatSeconds(durationSec))
                         }
                         addAll(
                             listOf(
@@ -652,20 +771,18 @@ class LocalFfmpegProcessor(
         outputFile: File,
         onProgress: (Float) -> Unit
     ) {
-        val rawUris = buildList {
-            val fromOptions = options.mergeSourceUris
-                .mapNotNull { raw -> raw.trim().takeIf { it.isNotEmpty() }?.let { runCatching { Uri.parse(it) }.getOrNull() } }
-            if (fromOptions.size >= 2) {
-                addAll(fromOptions)
-            } else {
-                add(primaryInputUri)
-                fromOptions.forEach { uri ->
-                    if (uri.toString() != primaryInputUri.toString()) {
-                        add(uri)
+        val extraUris = options.mergeSourceUris
+            .mapNotNull { raw ->
+                val trimmed = raw.trim().takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+                runCatching {
+                    if (!trimmed.contains("://")) {
+                        Uri.fromFile(File(trimmed))
+                    } else {
+                        Uri.parse(trimmed)
                     }
-                }
+                }.getOrNull()
             }
-        }
+        val rawUris = (listOf(primaryInputUri) + extraUris).distinctBy { it.toString() }
 
         if (rawUris.size < 2) {
             throw IllegalArgumentException("Birleştirmek için en az 2 video seçmelisiniz.")
@@ -788,6 +905,26 @@ class LocalFfmpegProcessor(
         jobDir: File
     ): ActionOutputSpec {
         return when (action) {
+            FfmpegStudioAction.CONVERT_VIDEO -> {
+                val ext = normalizeVideoExtension(options.videoFormat)
+                ActionOutputSpec(
+                    outputFile = File(jobDir, "output.$ext"),
+                    extension = ext,
+                    suffix = ext,
+                    category = MediaCategory.VIDEO
+                )
+            }
+
+            FfmpegStudioAction.CONVERT_IMAGE -> {
+                val ext = normalizeImageExtension(options.imageFormat)
+                ActionOutputSpec(
+                    outputFile = File(jobDir, "output.$ext"),
+                    extension = ext,
+                    suffix = ext,
+                    category = MediaCategory.IMAGE
+                )
+            }
+
             FfmpegStudioAction.EXTRACT_MP3 -> ActionOutputSpec(
                 outputFile = File(jobDir, "output.mp3"),
                 extension = "mp3",
@@ -798,7 +935,7 @@ class LocalFfmpegProcessor(
             FfmpegStudioAction.COMPRESS_WHATSAPP -> ActionOutputSpec(
                 outputFile = File(jobDir, "output.mp4"),
                 extension = "mp4",
-                suffix = "compressed",
+                suffix = options.targetHeight?.let { "${it.coerceIn(240, 2160)}p" } ?: "compressed",
                 category = MediaCategory.VIDEO
             )
 
@@ -885,19 +1022,22 @@ class LocalFfmpegProcessor(
                 outputPath
             )
 
-            FfmpegStudioAction.COMPRESS_WHATSAPP -> listOf(
-                ffmpegPath,
-                "-y",
-                "-i", inputPath,
-                "-vf", "scale=-2:min(720\\,ih)",
-                "-c:v", "libx264",
-                "-preset", "veryfast",
-                "-crf", "28",
-                "-c:a", "aac",
-                "-b:a", "96k",
-                "-movflags", "+faststart",
-                outputPath
-            )
+            FfmpegStudioAction.COMPRESS_WHATSAPP -> {
+                val maxHeight = (options.targetHeight ?: 720).coerceIn(240, 2160)
+                listOf(
+                    ffmpegPath,
+                    "-y",
+                    "-i", inputPath,
+                    "-vf", "scale=-2:min($maxHeight\\,ih)",
+                    "-c:v", "libx264",
+                    "-preset", "veryfast",
+                    "-crf", "28",
+                    "-c:a", "aac",
+                    "-b:a", "96k",
+                    "-movflags", "+faststart",
+                    outputPath
+                )
+            }
 
             FfmpegStudioAction.MAKE_GIF -> {
                 val fps = options.gifFps.coerceIn(5, 30)
@@ -946,6 +1086,7 @@ class LocalFfmpegProcessor(
                         "aac" -> addAll(listOf("-c:a", "aac", "-b:a", "256k"))
                         "flac" -> addAll(listOf("-c:a", "flac"))
                         "opus" -> addAll(listOf("-c:a", "libopus", "-b:a", "160k"))
+                        "ogg" -> addAll(listOf("-c:a", "libvorbis", "-q:a", "5"))
                         "wav" -> addAll(listOf("-c:a", "pcm_s16le"))
                         else -> addAll(listOf("-c:a", "libmp3lame", "-b:a", "320k"))
                     }
@@ -966,9 +1107,186 @@ class LocalFfmpegProcessor(
                 outputPath
             )
 
+            FfmpegStudioAction.CONVERT_VIDEO,
+            FfmpegStudioAction.CONVERT_IMAGE,
             FfmpegStudioAction.TRIM_VIDEO,
             FfmpegStudioAction.MERGE_VIDEOS,
             FfmpegStudioAction.CHANGE_SPEED -> error("Bu eylem özel yürütücü tarafından işlenir: $action")
+        }
+    }
+
+    /**
+     * Görsel format dönüşümü (JPG / PNG / WEBP / BMP / GIF):
+     * JPG, PNG ve WEBP hedeflerinde önce Android yerleşik [android.graphics.BitmapFactory] motorunu
+     * kullanarak FFmpeg binary'ye ihtiyaç duymadan anında ve kayıpsız/kaliteli dönüştürür.
+     * Şeffaf PNG/WEBP -> JPG dönüşümünde beyaz arka plan doldurur. BMP/GIF veya desteklenmeyen
+     * kaynaklarda otomatik FFmpeg motoruna geçer.
+     */
+    private fun executeImageConvertAction(
+        inputFile: File,
+        outputFile: File,
+        targetExt: String,
+        quality: Int,
+        jobDir: File,
+        onProgress: (Float) -> Unit
+    ) {
+        val nativeCompressFormat = when (targetExt) {
+            "jpg", "jpeg" -> android.graphics.Bitmap.CompressFormat.JPEG
+            "png" -> android.graphics.Bitmap.CompressFormat.PNG
+            "webp" -> if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                android.graphics.Bitmap.CompressFormat.WEBP_LOSSY
+            } else {
+                @Suppress("DEPRECATION")
+                android.graphics.Bitmap.CompressFormat.WEBP
+            }
+            else -> null
+        }
+
+        if (nativeCompressFormat != null) {
+            val nativeSuccess = runCatching {
+                val decoded = android.graphics.BitmapFactory.decodeFile(inputFile.absolutePath)
+                    ?: return@runCatching false
+                try {
+                    val bitmapToSave = if (
+                        nativeCompressFormat == android.graphics.Bitmap.CompressFormat.JPEG &&
+                        decoded.hasAlpha()
+                    ) {
+                        val opaque = android.graphics.Bitmap.createBitmap(
+                            decoded.width,
+                            decoded.height,
+                            android.graphics.Bitmap.Config.ARGB_8888
+                        )
+                        val canvas = android.graphics.Canvas(opaque)
+                        canvas.drawColor(android.graphics.Color.WHITE)
+                        canvas.drawBitmap(decoded, 0f, 0f, null)
+                        opaque
+                    } else {
+                        decoded
+                    }
+                    try {
+                        outputFile.outputStream().use { out ->
+                            val ok = bitmapToSave.compress(nativeCompressFormat, quality, out)
+                            out.flush()
+                            ok
+                        }
+                    } finally {
+                        if (bitmapToSave !== decoded) {
+                            bitmapToSave.recycle()
+                        }
+                    }
+                } finally {
+                    decoded.recycle()
+                }
+            }.getOrDefault(false)
+
+            if (nativeSuccess && outputFile.exists() && outputFile.length() > 0L) {
+                onProgress(0.88f)
+                return
+            }
+            runCatching { outputFile.delete() }
+        }
+
+        val ffmpegBinary = resolveFfmpegBinary()
+            ?: throw IllegalStateException(
+                "FFmpeg motoru henüz hazır değil. BMP/GIF dönüşümü için lütfen birkaç saniye bekleyip tekrar deneyin."
+            )
+        val args = mutableListOf(ffmpegBinary.absolutePath, "-y", "-i", inputFile.absolutePath).apply {
+            when (targetExt) {
+                "jpg", "jpeg" -> addAll(listOf("-q:v", "2"))
+                "webp" -> addAll(listOf("-c:v", "libwebp", "-q:v", quality.toString()))
+                "gif" -> addAll(listOf("-frames:v", "1"))
+            }
+            add(outputFile.absolutePath)
+        }
+        runFfmpegCommand(args, jobDir, outputFile, "Görsel formatı dönüştürülemedi.")
+        onProgress(0.88f)
+    }
+
+    /**
+     * Video kapsayıcı / format dönüşümü (MP4 / MKV / WEBM / MOV / AVI / TS):
+     * 1. Aşama: Mümkün olan kapsayıcılarda sıfır kalite kaybı ve saniyeler içinde biten `-c copy` remux dener.
+     * 2. Aşama: Kodek hedef kapsayıcıyla uyumsuzsa otomatik olarak uyumlu video+ses yeniden kodlamasına geçer.
+     */
+    private fun executeVideoConvertAction(
+        ffmpegPath: String,
+        inputPath: String,
+        outputFile: File,
+        targetExt: String,
+        jobDir: File
+    ) {
+        // 1) Hızlı kayıpsız remux denemesi (AVI hariç tüm modern kapsayıcılar)
+        if (targetExt != "avi") {
+            val fastRemuxArgs = mutableListOf(ffmpegPath, "-y", "-i", inputPath, "-c", "copy").apply {
+                if (targetExt == "mp4" || targetExt == "mov") {
+                    addAll(listOf("-movflags", "+faststart"))
+                }
+                add(outputFile.absolutePath)
+            }
+            val remuxAttempt = runCatching {
+                runFfmpegCommand(fastRemuxArgs, jobDir, outputFile, "Video formatı dönüştürülemedi.")
+            }
+            if (remuxAttempt.isSuccess) return
+            runCatching { outputFile.delete() }
+        }
+
+        // 2) Uyumlu yeniden kodlama (hedef kapsayıcıya göre en uyumlu kodek çifti)
+        val encodeArgs = when (targetExt) {
+            "webm" -> listOf(
+                ffmpegPath, "-y", "-i", inputPath,
+                "-c:v", "libvpx", "-b:v", "2M", "-deadline", "realtime", "-cpu-used", "4",
+                "-c:a", "libopus", "-b:a", "128k",
+                outputFile.absolutePath
+            )
+
+            "avi" -> listOf(
+                ffmpegPath, "-y", "-i", inputPath,
+                "-c:v", "mpeg4", "-q:v", "4",
+                "-c:a", "libmp3lame", "-b:a", "192k",
+                outputFile.absolutePath
+            )
+
+            "ts" -> listOf(
+                ffmpegPath, "-y", "-i", inputPath,
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
+                "-c:a", "aac", "-b:a", "160k",
+                "-f", "mpegts",
+                outputFile.absolutePath
+            )
+
+            else -> mutableListOf(
+                ffmpegPath, "-y", "-i", inputPath,
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
+                "-c:a", "aac", "-b:a", "160k"
+            ).apply {
+                if (targetExt == "mp4" || targetExt == "mov") {
+                    addAll(listOf("-movflags", "+faststart"))
+                }
+                add(outputFile.absolutePath)
+            }
+        }
+        runFfmpegCommand(encodeArgs, jobDir, outputFile, "Video formatı dönüştürülemedi.")
+    }
+
+    private fun normalizeVideoExtension(rawFormat: String): String {
+        return when (rawFormat.trim().lowercase(Locale.ROOT)) {
+            "mp4" -> "mp4"
+            "mkv" -> "mkv"
+            "webm" -> "webm"
+            "mov" -> "mov"
+            "avi" -> "avi"
+            "ts" -> "ts"
+            else -> "mkv"
+        }
+    }
+
+    private fun normalizeImageExtension(rawFormat: String): String {
+        return when (rawFormat.trim().lowercase(Locale.ROOT)) {
+            "jpg", "jpeg" -> "jpg"
+            "png" -> "png"
+            "webp" -> "webp"
+            "bmp" -> "bmp"
+            "gif" -> "gif"
+            else -> "png"
         }
     }
 
@@ -978,6 +1296,7 @@ class LocalFfmpegProcessor(
             "aac" -> "aac"
             "flac" -> "flac"
             "opus" -> "opus"
+            "ogg" -> "ogg"
             "wav" -> "wav"
             else -> "mp3"
         }

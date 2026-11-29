@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.util.Log
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import com.ulgentube.app.domain.model.DownloadTask
@@ -232,7 +233,9 @@ class MediaStoreSaver(private val context: Context) {
             }
 
             // Orijinal genel kopyayı güvenli şekilde kaldır
-            deleteMediaFile(task)
+            if (!deleteMediaFile(task)) {
+                Log.w(TAG, "Özel kasa taşıma sonrası orijinal medya silinemedi: taskId=${task.id}, savedUri=${task.savedUri}, savedPath=${task.savedPath}")
+            }
 
             val vaultUri = runCatching {
                 FileProvider.getUriForFile(
@@ -311,11 +314,17 @@ class MediaStoreSaver(private val context: Context) {
         }
 
         val rawPath = savedPath?.trim()?.takeIf { it.isNotEmpty() } ?: return@withContext false
-        val file = File(rawPath)
-        if (!file.exists() || !MediaUriHelper.isWithinAllowedMediaDirs(file, context)) {
+        val initialFile = File(rawPath)
+        val candidateFile = if (initialFile.isAbsolute) {
+            initialFile
+        } else {
+            @Suppress("DEPRECATION")
+            File(Environment.getExternalStorageDirectory(), rawPath)
+        }
+        if (!candidateFile.exists() || !MediaUriHelper.isWithinAllowedMediaDirs(candidateFile, context)) {
             return@withContext false
         }
-        runCatching { file.delete() }.getOrDefault(false)
+        runCatching { candidateFile.delete() }.getOrDefault(false)
     }
 
     private fun saveViaMediaStore(
@@ -478,6 +487,8 @@ class MediaStoreSaver(private val context: Context) {
             "mp4" -> "video/mp4"
             "mkv" -> "video/x-matroska"
             "mov" -> "video/quicktime"
+            "avi" -> "video/x-msvideo"
+            "flv" -> "video/x-flv"
             "m4v" -> "video/x-m4v"
             "ts" -> "video/mp2t"
             "3gp" -> "video/3gpp"
@@ -492,8 +503,10 @@ class MediaStoreSaver(private val context: Context) {
             "jpg", "jpeg" -> "image/jpeg"
             "png" -> "image/png"
             "webp" -> "image/webp"
+            "bmp" -> "image/bmp"
             "gif" -> "image/gif"
             "avif" -> "image/avif"
+            "heic", "heif" -> "image/heif"
             "heic", "heif" -> "image/heic"
             else -> when (category) {
                 MediaCategory.VIDEO -> "video/mp4"
@@ -510,6 +523,7 @@ class MediaStoreSaver(private val context: Context) {
     }
 
     companion object {
+        private const val TAG = "MediaStoreSaver"
         private const val APP_FOLDER_NAME = "UlgenTube"
     }
 }
