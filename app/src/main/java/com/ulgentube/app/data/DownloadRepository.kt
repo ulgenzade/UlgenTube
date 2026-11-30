@@ -611,6 +611,9 @@ class DownloadRepository(
                 youTubeInnertubeEngine != null &&
                 !requiresYtDlpPostProcessing
 
+            val isDualDirectStream = task.directUrl?.contains(YouTubeInnertubeEngine.DUAL_STREAM_SEPARATOR) == true
+            val needsLocalMuxOrProcess = requiresYtDlpOrFfmpeg || isDualDirectStream
+
             val downloadedFile: File = if (isYouTubeDirect) {
                 val directAttempt = runCatching {
                     youTubeInnertubeEngine!!.downloadYouTubeDirect(
@@ -676,7 +679,7 @@ class DownloadRepository(
             } else if (task.platform != PlatformType.YOUTUBE &&
                 !task.directUrl.isNullOrBlank() &&
                 task.subtitleLang.isNullOrBlank() &&
-                (!requiresYtDlpOrFfmpeg || localFfmpegProcessor != null)
+                (!needsLocalMuxOrProcess || localFfmpegProcessor != null)
             ) {
                 val safeFileName = FileNameSanitizer.buildFileName(
                     rawTitle = task.fileName.substringBeforeLast('.', task.fileName),
@@ -687,32 +690,46 @@ class DownloadRepository(
                     throw SecurityException("Geçersiz hedef dosya yolu.")
                 }
                 val directDownloadAttempt = runCatching {
-                    val rawDirectFile = if (requiresYtDlpOrFfmpeg) {
-                        File(tempDir, "raw_direct.${task.targetExtension.ifBlank { "mp4" }}")
-                    } else {
-                        targetFile
-                    }
-                    socialImageExtractor.downloadDirectFile(
-                        url = task.directUrl,
-                        targetFile = rawDirectFile,
-                        parallelConnections = parallelConns,
-                        maxSpeedBytesPerSec = maxSpeedBytesPerSec
-                    ) { progress, speedText ->
-                        val scaledProgress = if (requiresYtDlpOrFfmpeg) (progress * 0.92f).coerceIn(0f, 92f) else progress
-                        val now = System.currentTimeMillis()
-                        if (now - lastDbWriteTime >= PROGRESS_DB_THROTTLE_MS || progress >= 99f) {
-                            lastDbWriteTime = now
-                            onProgressUpdate(scaledProgress, speedText, DownloadStatus.DOWNLOADING)
-                            updateProgressNonBlocking(
-                                taskId = task.id,
-                                progress = scaledProgress,
-                                speedText = speedText,
-                                etaSeconds = null,
-                                status = DownloadStatus.DOWNLOADING
-                            )
+                    if (isDualDirectStream && localFfmpegProcessor != null) {
+                        val parts = task.directUrl.split(YouTubeInnertubeEngine.DUAL_STREAM_SEPARATOR)
+                        val videoStreamUrl = parts.getOrNull(0)?.trim().orEmpty()
+                        val audioStreamUrl = parts.getOrNull(1)?.trim().orEmpty()
+                        if (videoStreamUrl.isBlank() || audioStreamUrl.isBlank()) {
+                            throw IllegalStateException("Çift akış URL'si geçersiz.")
                         }
-                    }
-                    if (requiresYtDlpOrFfmpeg && localFfmpegProcessor != null) {
+                        val rawVideoFile = File(tempDir, "raw_video.mp4")
+                        val rawAudioFile = File(tempDir, "raw_audio.m4a")
+
+                        socialImageExtractor.downloadDirectFile(
+                            url = videoStreamUrl,
+                            targetFile = rawVideoFile,
+                            parallelConnections = parallelConns,
+                            maxSpeedBytesPerSec = maxSpeedBytesPerSec
+                        ) { progress, speedText ->
+                            val scaled = (progress * 0.72f).coerceIn(0f, 72f)
+                            val now = System.currentTimeMillis()
+                            if (now - lastDbWriteTime >= PROGRESS_DB_THROTTLE_MS || progress >= 99f) {
+                                lastDbWriteTime = now
+                                onProgressUpdate(scaled, speedText, DownloadStatus.DOWNLOADING)
+                                updateProgressNonBlocking(task.id, scaled, speedText, null, DownloadStatus.DOWNLOADING)
+                            }
+                        }
+
+                        socialImageExtractor.downloadDirectFile(
+                            url = audioStreamUrl,
+                            targetFile = rawAudioFile,
+                            parallelConnections = parallelConns,
+                            maxSpeedBytesPerSec = maxSpeedBytesPerSec
+                        ) { progress, speedText ->
+                            val scaled = (72f + progress * 0.20f).coerceIn(72f, 92f)
+                            val now = System.currentTimeMillis()
+                            if (now - lastDbWriteTime >= PROGRESS_DB_THROTTLE_MS || progress >= 99f) {
+                                lastDbWriteTime = now
+                                onProgressUpdate(scaled, speedText, DownloadStatus.DOWNLOADING)
+                                updateProgressNonBlocking(task.id, scaled, speedText, null, DownloadStatus.DOWNLOADING)
+                            }
+                        }
+
                         onProgressUpdate(95f, null, DownloadStatus.MERGING)
                         updateProgressNonBlocking(task.id, 95f, null, null, DownloadStatus.MERGING)
                         val isAudioOnly = task.isAudioExtraction || task.category == MediaCategory.AUDIO
@@ -722,8 +739,8 @@ class DownloadRepository(
                             else -> 192
                         }
                         localFfmpegProcessor.muxOrConvertFiles(
-                            videoFile = if (isAudioOnly) null else rawDirectFile,
-                            audioFile = rawDirectFile,
+                            videoFile = if (isAudioOnly) null else rawVideoFile,
+                            audioFile = rawAudioFile,
                             outputFile = targetFile,
                             isAudioOnly = isAudioOnly,
                             targetExtension = task.targetExtension.ifBlank { if (isAudioOnly) "mp3" else "mp4" },
@@ -733,7 +750,54 @@ class DownloadRepository(
                             transcodeTargetHeight = task.transcodeTargetHeight
                         )
                     } else {
-                        rawDirectFile
+                        val rawDirectFile = if (requiresYtDlpOrFfmpeg) {
+                            File(tempDir, "raw_direct.${task.targetExtension.ifBlank { "mp4" }}")
+                        } else {
+                            targetFile
+                        }
+                        socialImageExtractor.downloadDirectFile(
+                            url = task.directUrl,
+                            targetFile = rawDirectFile,
+                            parallelConnections = parallelConns,
+                            maxSpeedBytesPerSec = maxSpeedBytesPerSec
+                        ) { progress, speedText ->
+                            val scaledProgress = if (requiresYtDlpOrFfmpeg) (progress * 0.92f).coerceIn(0f, 92f) else progress
+                            val now = System.currentTimeMillis()
+                            if (now - lastDbWriteTime >= PROGRESS_DB_THROTTLE_MS || progress >= 99f) {
+                                lastDbWriteTime = now
+                                onProgressUpdate(scaledProgress, speedText, DownloadStatus.DOWNLOADING)
+                                updateProgressNonBlocking(
+                                    taskId = task.id,
+                                    progress = scaledProgress,
+                                    speedText = speedText,
+                                    etaSeconds = null,
+                                    status = DownloadStatus.DOWNLOADING
+                                )
+                            }
+                        }
+                        if (requiresYtDlpOrFfmpeg && localFfmpegProcessor != null) {
+                            onProgressUpdate(95f, null, DownloadStatus.MERGING)
+                            updateProgressNonBlocking(task.id, 95f, null, null, DownloadStatus.MERGING)
+                            val isAudioOnly = task.isAudioExtraction || task.category == MediaCategory.AUDIO
+                            val bitrateKbps = when {
+                                task.formatLabel.contains("320") -> 320
+                                task.formatLabel.contains("128") -> 128
+                                else -> 192
+                            }
+                            localFfmpegProcessor.muxOrConvertFiles(
+                                videoFile = if (isAudioOnly) null else rawDirectFile,
+                                audioFile = rawDirectFile,
+                                outputFile = targetFile,
+                                isAudioOnly = isAudioOnly,
+                                targetExtension = task.targetExtension.ifBlank { if (isAudioOnly) "mp3" else "mp4" },
+                                audioBitrateKbps = bitrateKbps,
+                                clipStartSeconds = task.clipStartSeconds,
+                                clipEndSeconds = task.clipEndSeconds,
+                                transcodeTargetHeight = task.transcodeTargetHeight
+                            )
+                        } else {
+                            rawDirectFile
+                        }
                     }
                 }
                 if (directDownloadAttempt.isSuccess) {

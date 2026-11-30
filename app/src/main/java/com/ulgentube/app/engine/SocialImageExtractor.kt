@@ -72,13 +72,18 @@ class SocialImageExtractor(
      * yalnızca herkese açık güvenli adresler olduğunu garanti eder (Coil & SSRF koruması).
      */
     private fun sanitizeExtractedMedia(media: ExtractedMedia): ExtractedMedia {
+        fun isSafeDirectUrl(rawUrl: String?): Boolean {
+            if (rawUrl == null) return true
+            if (rawUrl.contains(YouTubeInnertubeEngine.DUAL_STREAM_SEPARATOR)) {
+                val parts = rawUrl.split(YouTubeInnertubeEngine.DUAL_STREAM_SEPARATOR)
+                return parts.size == 2 && parts.all { NetworkSecurityGuard.isSafePublicUrl(it.trim()) }
+            }
+            return NetworkSecurityGuard.isSafePublicUrl(rawUrl)
+        }
+
         val safeImages = media.imageItems.filter { NetworkSecurityGuard.isSafePublicUrl(it.url) }
-        val safeVideos = media.videoFormats.filter { option ->
-            option.directUrl == null || NetworkSecurityGuard.isSafePublicUrl(option.directUrl)
-        }
-        val safeAudios = media.audioFormats.filter { option ->
-            option.directUrl == null || NetworkSecurityGuard.isSafePublicUrl(option.directUrl)
-        }
+        val safeVideos = media.videoFormats.filter { option -> isSafeDirectUrl(option.directUrl) }
+        val safeAudios = media.audioFormats.filter { option -> isSafeDirectUrl(option.directUrl) }
         val safeThumb = media.thumbnailUrl?.takeIf { NetworkSecurityGuard.isSafePublicUrl(it) }
             ?: safeImages.firstOrNull()?.url
 
@@ -722,13 +727,16 @@ class SocialImageExtractor(
             }
         }
 
-        // 4) Reddit videosu (sesli yt-dlp mux / HLS + doğrudan fallback_url)
+        // 4) Reddit videosu (doğrudan v.redd.it video + ses dual-stream mux, yt-dlp API engeline takılmaz)
         var durationSeconds: Long? = null
         val redditVideo = sourcePost.optJSONObject("secure_media")?.optJSONObject("reddit_video")
             ?: sourcePost.optJSONObject("media")?.optJSONObject("reddit_video")
             ?: sourcePost.optJSONObject("preview")?.optJSONObject("reddit_video_preview")
         if (redditVideo != null) {
             val fallbackUrl = redditVideo.optString("fallback_url")
+                .replace("&amp;", "&")
+                .takeIf { it.isNotBlank() }
+            val dashUrl = redditVideo.optString("dash_url")
                 .replace("&amp;", "&")
                 .takeIf { it.isNotBlank() }
             val hlsUrl = redditVideo.optString("hls_url")
@@ -738,23 +746,39 @@ class SocialImageExtractor(
             val isGif = redditVideo.optBoolean("is_gif", false)
             durationSeconds = redditVideo.optLong("duration", 0L).takeIf { it > 0L }
 
-            if (!isGif && (hlsUrl != null || fallbackUrl != null)) {
+            val audioUrl = if (!isGif && fallbackUrl != null) {
+                resolveRedditAudioUrl(fallbackUrl, dashUrl)
+            } else {
+                null
+            }
+
+            if (!isGif && (fallbackUrl != null || hlsUrl != null)) {
+                val dualDirectUrl = when {
+                    fallbackUrl != null && audioUrl != null ->
+                        "$fallbackUrl${YouTubeInnertubeEngine.DUAL_STREAM_SEPARATOR}$audioUrl"
+                    fallbackUrl != null -> fallbackUrl
+                    else -> null
+                }
                 videos += MediaFormatOption(
                     id = "reddit_video_mux",
                     label = if (height > 0) "${height}p Reddit Video (Sesli)" else "Reddit Video (Sesli)",
-                    sublabel = if (hlsUrl != null) "MP4 • HLS/Sesli" else "MP4 • Sesli",
+                    sublabel = when {
+                        audioUrl != null -> "MP4 • Doğrudan Sesli Mux"
+                        hlsUrl != null -> "MP4 • HLS/Sesli"
+                        else -> "MP4 • Doğrudan"
+                    },
                     category = MediaCategory.VIDEO,
                     extension = "mp4",
                     resolutionHeight = height,
                     ytDlpFormatSelector = "bestvideo+bestaudio/best",
-                    directUrl = null
+                    directUrl = dualDirectUrl
                 )
             }
-            if (fallbackUrl != null) {
+            if (fallbackUrl != null && (isGif || audioUrl != null)) {
                 videos += MediaFormatOption(
                     id = "reddit_video_direct",
                     label = if (height > 0) "${height}p Hızlı Video" else "Reddit Video",
-                    sublabel = if (isGif) "MP4 • GIF" else "MP4 • Doğrudan",
+                    sublabel = if (isGif) "MP4 • GIF" else "MP4 • Sessiz / Hızlı",
                     category = MediaCategory.VIDEO,
                     extension = "mp4",
                     resolutionHeight = height,
@@ -847,6 +871,68 @@ class SocialImageExtractor(
         }
 
         return durationSeconds
+    }
+
+    /**
+     * `v.redd.it` videosunun eşlik eden DASH ses akışını (`DASH_AUDIO_128.mp4`, `DASH_AUDIO_64.mp4`,
+     * `DASH_audio.mp4`, `audio`) önce `DASHPlaylist.mpd` üzerinden, olmazsa HTTP Range yoklamasıyla
+     * doğrudan `v.redd.it` CDN'inden çözer (Reddit JSON/API IP engelinden tamamen bağımsızdır).
+     */
+    private fun resolveRedditAudioUrl(fallbackUrl: String, dashUrl: String?): String? {
+        val cleanFallback = fallbackUrl.substringBefore('?')
+        val baseDir = cleanFallback.substringBeforeLast('/', "")
+        if (baseDir.isBlank() || !baseDir.contains("v.redd.it", ignoreCase = true)) {
+            return null
+        }
+
+        // 1) DASHPlaylist.mpd içinden en yüksek kaliteli ses BaseURL'ini oku
+        val mpdUrl = dashUrl?.takeIf { it.startsWith("http", ignoreCase = true) }
+            ?: "$baseDir/DASHPlaylist.mpd"
+        val mpdAudio = runCatching {
+            val req = Request.Builder()
+                .url(mpdUrl)
+                .header("User-Agent", WIN_DESKTOP_USER_AGENT)
+                .get()
+                .build()
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val xml = resp.body?.string().orEmpty()
+                if (xml.isBlank()) return@use null
+                val audioMatches = Regex(
+                    """<BaseURL>\s*([^<]*(?:AUDIO|audio)[^<]*)\s*</BaseURL>""",
+                    RegexOption.IGNORE_CASE
+                ).findAll(xml).map { it.groupValues[1].trim() }.toList()
+                val preferred = audioMatches.firstOrNull { it.contains("128") }
+                    ?: audioMatches.firstOrNull { it.contains("64") }
+                    ?: audioMatches.firstOrNull()
+                    ?: return@use null
+                if (preferred.startsWith("http", ignoreCase = true)) preferred else "$baseDir/$preferred"
+            }
+        }.getOrNull()
+        if (!mpdAudio.isNullOrBlank()) return mpdAudio
+
+        // 2) Yedek: bilinen v.redd.it ses yollarını hızlı Range=0-0 isteğiyle yokla
+        val candidates = listOf(
+            "$baseDir/DASH_AUDIO_128.mp4",
+            "$baseDir/DASH_AUDIO_64.mp4",
+            "$baseDir/DASH_audio.mp4",
+            "$baseDir/audio"
+        )
+        for (candidate in candidates) {
+            val exists = runCatching {
+                val req = Request.Builder()
+                    .url(candidate)
+                    .header("User-Agent", WIN_DESKTOP_USER_AGENT)
+                    .header("Range", "bytes=0-0")
+                    .get()
+                    .build()
+                okHttpClient.newCall(req).execute().use { resp ->
+                    resp.code == 200 || resp.code == 206
+                }
+            }.getOrDefault(false)
+            if (exists) return candidate
+        }
+        return null
     }
 
     private fun isRedditVideoPostJson(sourcePost: JSONObject): Boolean {

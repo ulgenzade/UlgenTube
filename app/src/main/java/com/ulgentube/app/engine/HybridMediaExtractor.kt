@@ -147,7 +147,12 @@ class HybridMediaExtractor(
         val looksLikeVideoPreview = socialResult?.imageItems?.any {
             SocialImageExtractor.isVideoPreviewImageUrl(it.url)
         } == true
-        if (socialResult != null && !isRedditAgeGate && !looksLikeVideoPreview && socialResult.imageItems.isNotEmpty() && socialResult.videoFormats.isEmpty()) {
+        val hasDirectPlayableVideo = socialResult?.videoFormats?.any { !it.directUrl.isNullOrBlank() } == true
+        if (socialResult != null && !isRedditAgeGate && (
+                (!looksLikeVideoPreview && socialResult.imageItems.isNotEmpty() && socialResult.videoFormats.isEmpty()) ||
+                    hasDirectPlayableVideo
+            )
+        ) {
             return socialResult
         }
 
