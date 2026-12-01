@@ -11,6 +11,8 @@
 
     <!-- Bildirim izni (Android 13 / API 33+) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Uygulama içi güncelleme APK kurulum izni -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Eski Android sürümleri için depolama izinleri -->
     <uses-permission

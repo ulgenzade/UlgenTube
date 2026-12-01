@@ -1,8 +1,15 @@
 package com.ulgentube.app.ui.components
 
 import android.media.MediaMetadataRetriever
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -10,10 +17,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -77,11 +82,6 @@ import com.ulgentube.app.domain.model.FfmpegStudioAction
 import com.ulgentube.app.domain.model.FfmpegStudioOptions
 import com.ulgentube.app.domain.model.MediaCategory
 import com.ulgentube.app.domain.model.StudioAspectRatio
-import com.ulgentube.app.ui.theme.CoralPink
-import com.ulgentube.app.ui.theme.ElectricPurple
-import com.ulgentube.app.ui.theme.EmeraldSuccess
-import com.ulgentube.app.ui.theme.UlgenPrimaryGradient
-import com.ulgentube.app.ui.theme.UlgenSubtleGradient
 import com.ulgentube.app.util.FormatUtils
 import com.ulgentube.app.util.MediaUriHelper
 import kotlinx.coroutines.Dispatchers
@@ -206,7 +206,7 @@ fun FfmpegStudioProSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         containerColor = MaterialTheme.colorScheme.surface
     ) {
         Column(
@@ -232,14 +232,14 @@ fun FfmpegStudioProSheet(
                     Box(
                         modifier = Modifier
                             .size(42.dp)
-                            .clip(RoundedCornerShape(13.dp))
-                            .background(UlgenPrimaryGradient),
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.AutoFixHigh,
                             contentDescription = null,
-                            tint = Color.White,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -283,40 +283,42 @@ fun FfmpegStudioProSheet(
             ) {
                 availableActions.forEach { action ->
                     val isSelected = selectedAction == action
+                    val chipContainerColor by animateColorAsState(
+                        targetValue = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        animationSpec = tween(200),
+                        label = "studio_action_bg"
+                    )
+                    val chipContentColor by animateColorAsState(
+                        targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                        animationSpec = tween(200),
+                        label = "studio_action_fg"
+                    )
+                    val chipIconTint by animateColorAsState(
+                        targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                        animationSpec = tween(200),
+                        label = "studio_action_icon"
+                    )
                     Surface(
                         onClick = { selectedAction = action },
-                        shape = RoundedCornerShape(13.dp),
-                        color = if (isSelected) Color.Transparent else MaterialTheme.colorScheme.surfaceContainer,
-                        border = if (isSelected) {
-                            null
-                        } else {
-                            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-                        }
+                        shape = RoundedCornerShape(10.dp),
+                        color = chipContainerColor
                     ) {
                         Row(
-                            modifier = Modifier
-                                .then(
-                                    if (isSelected) {
-                                        Modifier.background(UlgenPrimaryGradient, RoundedCornerShape(13.dp))
-                                    } else {
-                                        Modifier
-                                    }
-                                )
-                                .padding(horizontal = 11.dp, vertical = 9.dp),
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(
                                 imageVector = studioActionIcon(action),
                                 contentDescription = null,
-                                tint = if (isSelected) Color.White else CoralPink,
+                                tint = chipIconTint,
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
                                 text = action.displayName,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface
+                                color = chipContentColor
                             )
                         }
                     }
@@ -325,14 +327,19 @@ fun FfmpegStudioProSheet(
 
             // Seçili Aksiyon Açıklaması ve Bağlamsal Ayar Kartı
             Surface(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, ElectricPurple.copy(alpha = 0.35f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .animateContentSize(
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow
+                            )
+                        )
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -344,13 +351,13 @@ fun FfmpegStudioProSheet(
                             modifier = Modifier
                                 .size(36.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(UlgenSubtleGradient),
+                                .background(MaterialTheme.colorScheme.primaryContainer),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = studioActionIcon(selectedAction),
                                 contentDescription = null,
-                                tint = ElectricPurple,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.size(19.dp)
                             )
                         }
@@ -370,7 +377,18 @@ fun FfmpegStudioProSheet(
                     }
 
                     // Bağlamsal Parametreler
-                    when (selectedAction) {
+                    AnimatedContent(
+                        targetState = selectedAction,
+                        transitionSpec = {
+                            fadeIn(tween(200)) togetherWith fadeOut(tween(140))
+                        },
+                        label = "studio_action_params"
+                    ) { action ->
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            when (action) {
                         FfmpegStudioAction.CONVERT_VIDEO -> {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                             Text(
@@ -448,13 +466,13 @@ fun FfmpegStudioProSheet(
                                     text = "Başlangıç: ${FormatUtils.formatDuration(trimRange.start.toLong()).ifBlank { "00:00" }}",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = ElectricPurple
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                                 Text(
                                     text = "Bitiş: ${FormatUtils.formatDuration(trimRange.endInclusive.toLong()).ifBlank { "00:00" }}",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = CoralPink
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                             }
                             RangeSlider(
@@ -462,8 +480,9 @@ fun FfmpegStudioProSheet(
                                 onValueChange = { trimRange = it },
                                 valueRange = 0f..durationSeconds.coerceAtLeast(5f),
                                 colors = SliderDefaults.colors(
-                                    thumbColor = CoralPink,
-                                    activeTrackColor = ElectricPurple
+                                    thumbColor = MaterialTheme.colorScheme.primary,
+                                    activeTrackColor = MaterialTheme.colorScheme.primary,
+                                    inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest
                                 )
                             )
                         }
@@ -541,18 +560,28 @@ fun FfmpegStudioProSheet(
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 StudioAspectRatio.entries.forEach { ratio ->
                                     val selected = aspectRatio == ratio
-                                    Surface(
-                                        onClick = { aspectRatio = ratio },
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = if (selected) {
-                                            ElectricPurple.copy(alpha = 0.16f)
+                                    val rowBg by animateColorAsState(
+                                        targetValue = if (selected) {
+                                            MaterialTheme.colorScheme.primaryContainer
                                         } else {
                                             MaterialTheme.colorScheme.surfaceContainerHigh
                                         },
-                                        border = BorderStroke(
-                                            1.dp,
-                                            if (selected) ElectricPurple else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                                        ),
+                                        animationSpec = tween(180),
+                                        label = "crop_ratio_bg"
+                                    )
+                                    val rowFg by animateColorAsState(
+                                        targetValue = if (selected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        animationSpec = tween(180),
+                                        label = "crop_ratio_fg"
+                                    )
+                                    Surface(
+                                        onClick = { aspectRatio = ratio },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = rowBg,
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Row(
@@ -564,12 +593,12 @@ fun FfmpegStudioProSheet(
                                                 text = ratio.label,
                                                 style = MaterialTheme.typography.labelLarge,
                                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                                color = if (selected) ElectricPurple else MaterialTheme.colorScheme.onSurface
+                                                color = rowFg
                                             )
                                             Icon(
                                                 imageVector = if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
                                                 contentDescription = null,
-                                                tint = if (selected) ElectricPurple else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         }
@@ -659,6 +688,24 @@ fun FfmpegStudioProSheet(
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     mergeCandidates.take(8).forEach { candidate ->
                                         val checked = candidate.id in selectedMergeIds
+                                        val rowBg by animateColorAsState(
+                                            targetValue = if (checked) {
+                                                MaterialTheme.colorScheme.primaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceContainerHigh
+                                            },
+                                            animationSpec = tween(180),
+                                            label = "merge_item_bg"
+                                        )
+                                        val rowFg by animateColorAsState(
+                                            targetValue = if (checked) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
+                                            animationSpec = tween(180),
+                                            label = "merge_item_fg"
+                                        )
                                         Surface(
                                             onClick = {
                                                 if (checked) {
@@ -667,16 +714,8 @@ fun FfmpegStudioProSheet(
                                                     selectedMergeIds.add(candidate.id)
                                                 }
                                             },
-                                            shape = RoundedCornerShape(11.dp),
-                                            color = if (checked) {
-                                                EmeraldSuccess.copy(alpha = 0.14f)
-                                            } else {
-                                                MaterialTheme.colorScheme.surfaceContainerHigh
-                                            },
-                                            border = BorderStroke(
-                                                1.dp,
-                                                if (checked) EmeraldSuccess else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                                            ),
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = rowBg,
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
                                             Row(
@@ -687,13 +726,13 @@ fun FfmpegStudioProSheet(
                                                 Icon(
                                                     imageVector = if (checked) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
                                                     contentDescription = null,
-                                                    tint = if (checked) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    tint = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                                     modifier = Modifier.size(18.dp)
                                                 )
                                                 Text(
                                                     text = candidate.title,
                                                     style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    color = rowFg,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                     modifier = Modifier.weight(1f)
@@ -706,13 +745,13 @@ fun FfmpegStudioProSheet(
                         }
 
                         else -> {
-                            AnimatedVisibility(visible = true) {
-                                Text(
-                                    text = "Bu işlem doğrudan seçili medya dosyası üzerinde optimize ayarlarla çalıştırılır.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            Text(
+                                text = "Bu işlem doğrudan seçili medya dosyası üzerinde optimize ayarlarla çalıştırılır.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                         }
                     }
                 }
@@ -750,43 +789,25 @@ fun FfmpegStudioProSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp),
-                shape = RoundedCornerShape(15.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = Color.Transparent,
-                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest
-                ),
-                contentPadding = PaddingValues()
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(
-                            if (canExecute) {
-                                Modifier.background(UlgenPrimaryGradient, RoundedCornerShape(15.dp))
-                            } else {
-                                Modifier
-                            }
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AutoFixHigh,
-                            contentDescription = null,
-                            tint = if (canExecute) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(19.dp)
-                        )
-                        Text(
-                            text = "Stüdyo İşlemini Başlat",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = if (canExecute) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+                Icon(
+                    imageVector = Icons.Rounded.AutoFixHigh,
+                    contentDescription = null,
+                    modifier = Modifier.size(19.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Stüdyo İşlemini Başlat",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
     }
@@ -799,34 +820,39 @@ private fun StudioOptionChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        animationSpec = tween(180),
+        label = "studio_option_chip_bg"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = tween(180),
+        label = "studio_option_chip_fg"
+    )
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(11.dp),
-        color = if (selected) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = if (selected) {
-            null
-        } else {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-        },
+        shape = RoundedCornerShape(10.dp),
+        color = containerColor,
         modifier = modifier
     ) {
         Box(
-            modifier = Modifier
-                .then(
-                    if (selected) {
-                        Modifier.background(UlgenPrimaryGradient, RoundedCornerShape(11.dp))
-                    } else {
-                        Modifier
-                    }
-                )
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = contentColor,
                 maxLines = 1
             )
         }

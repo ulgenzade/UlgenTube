@@ -20,6 +20,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -58,7 +60,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -68,6 +72,7 @@ import com.ulgentube.app.domain.model.FfmpegStudioAction
 import com.ulgentube.app.domain.model.FfmpegStudioOptions
 import com.ulgentube.app.domain.model.MediaCategory
 import com.ulgentube.app.ui.components.AppLockOverlay
+import com.ulgentube.app.ui.components.AppUpdateDialog
 import com.ulgentube.app.ui.components.InAppMediaViewerOverlay
 import com.ulgentube.app.ui.components.MediaDownloadSheetContent
 import com.ulgentube.app.ui.components.MiniPlayerBar
@@ -79,6 +84,7 @@ import com.ulgentube.app.ui.screens.openDownloadedFile
 import com.ulgentube.app.ui.screens.shareDownloadedFile
 import com.ulgentube.app.ui.theme.UlgenTubeTheme
 import com.ulgentube.app.ui.viewmodel.AnalyzeUiState
+import com.ulgentube.app.ui.viewmodel.AppUpdateUiState
 import com.ulgentube.app.ui.viewmodel.MainViewModel
 import kotlinx.coroutines.launch
 
@@ -180,6 +186,7 @@ private fun UlgenMainScaffold(
     onUpdateYtDlp: () -> Unit
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val downloads by viewModel.downloads.collectAsStateWithLifecycle()
     val followedChannels by viewModel.followedChannels.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -200,6 +207,8 @@ private fun UlgenMainScaffold(
     val lyricsOverride by viewModel.lyricsOverride.collectAsStateWithLifecycle()
     val fetchingPoToken by viewModel.fetchingPoToken.collectAsStateWithLifecycle()
     val isCheckingChannels by viewModel.isCheckingChannels.collectAsStateWithLifecycle()
+    val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
+    val showUpdateDialog by viewModel.showUpdateDialog.collectAsStateWithLifecycle()
 
     var currentDestination by rememberSaveable { mutableStateOf(UlgenDestination.HOME) }
     var previewTask by remember { mutableStateOf<DownloadTask?>(null) }
@@ -284,7 +293,10 @@ private fun UlgenMainScaffold(
                                 )
                                 NavigationBarItem(
                                     selected = isSelected,
-                                    onClick = { currentDestination = destination },
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        currentDestination = destination
+                                    },
                                     icon = {
                                         if (destination == UlgenDestination.DOWNLOADS && activeDownloadCount > 0) {
                                             BadgedBox(
@@ -344,7 +356,13 @@ private fun UlgenMainScaffold(
             AnimatedContent(
                 targetState = currentDestination,
                 transitionSpec = {
-                    fadeIn(tween(210)) togetherWith fadeOut(tween(150))
+                    if (targetState.ordinal > initialState.ordinal) {
+                        (slideInHorizontally(tween(220)) { it / 16 } + fadeIn(tween(220))) togetherWith
+                            (slideOutHorizontally(tween(150)) { -it / 16 } + fadeOut(tween(150)))
+                    } else {
+                        (slideInHorizontally(tween(220)) { -it / 16 } + fadeIn(tween(220))) togetherWith
+                            (slideOutHorizontally(tween(150)) { it / 16 } + fadeOut(tween(150)))
+                    }
                 },
                 label = "main_nav_transition"
             ) { destination ->
@@ -462,6 +480,13 @@ private fun UlgenMainScaffold(
                             onClearTempCache = viewModel::clearTempCache,
                             onExportBackup = viewModel::exportBackup,
                             onImportBackup = viewModel::importBackup,
+                            isCheckingAppUpdate = appUpdateState is AppUpdateUiState.Checking,
+                            hasAvailableAppUpdate = appUpdateState is AppUpdateUiState.Available ||
+                                appUpdateState is AppUpdateUiState.Downloading ||
+                                appUpdateState is AppUpdateUiState.ReadyToInstall ||
+                                (appUpdateState as? AppUpdateUiState.Error)?.info != null,
+                            onCheckAppUpdate = { viewModel.checkForAppUpdate(silent = false) },
+                            onOpenUpdateDialog = viewModel::openUpdateDialog,
                             modifier = contentModifier
                         )
                     }
@@ -595,6 +620,15 @@ private fun UlgenMainScaffold(
                 } else {
                     null
                 }
+            )
+        }
+
+        // Uygulama Güncelleme Diyaloğu (GitHub Releases)
+        if (showUpdateDialog && !isInPipMode) {
+            AppUpdateDialog(
+                state = appUpdateState,
+                onDownloadAndInstall = { viewModel.startUpdateDownloadAndInstall(context) },
+                onDismiss = viewModel::dismissUpdateDialog
             )
         }
 

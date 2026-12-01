@@ -298,11 +298,18 @@ class HybridMediaExtractor(
             return analyzeInstagramStoryOrProfile(url)
         }
 
+        val hasSession = cookieRepository?.hasCookies() == true
         val fastResult = runCatching {
             socialImageExtractor.extract(url, PlatformType.INSTAGRAM)
         }
-        if (fastResult.isSuccess) {
-            return fastResult.getOrThrow()
+        val fastMedia = fastResult.getOrNull()
+
+        val hasOnlySingleVisual = fastMedia != null &&
+            fastMedia.imageItems.size <= 1 &&
+            fastMedia.videoFormats.none { !it.directUrl.isNullOrBlank() && !it.id.contains("480") && !it.id.contains("360") }
+
+        if (fastMedia != null && (!hasOnlySingleVisual || hasSession)) {
+            return fastMedia
         }
 
         val ctx = appContext
@@ -312,11 +319,27 @@ class HybridMediaExtractor(
             val shortcode = shortcodeRegex.find(url)?.groupValues?.getOrNull(1)
                 ?: shortcodeRegex.find(decodedUrl)?.groupValues?.getOrNull(1)
             val webViewMedia = runCatching {
-                WebViewMediaSniffer.extractInstagramWithWebView(ctx, url, shortcode)
+                WebViewMediaSniffer.extractInstagramWithWebView(
+                    context = ctx,
+                    originalUrl = url,
+                    shortcode = shortcode,
+                    hasAuthenticatedSession = hasSession
+                )
             }.getOrNull()
             if (webViewMedia != null && (webViewMedia.videoFormats.isNotEmpty() || webViewMedia.imageItems.isNotEmpty())) {
+                if (fastMedia != null) {
+                    val webViewTotal = webViewMedia.imageItems.size + webViewMedia.videoFormats.size
+                    val fastTotal = fastMedia.imageItems.size + fastMedia.videoFormats.size
+                    if (webViewTotal <= fastTotal && fastMedia.imageItems.isNotEmpty()) {
+                        return fastMedia
+                    }
+                }
                 return webViewMedia
             }
+        }
+
+        if (fastMedia != null) {
+            return fastMedia
         }
 
         val ytResult = runCatching {
@@ -326,9 +349,20 @@ class HybridMediaExtractor(
             return ytResult.getOrThrow()
         }
 
+        val rawError = ytResult.exceptionOrNull() ?: fastResult.exceptionOrNull()
+        val rawMsg = rawError?.message.orEmpty()
+        if (rawMsg.contains("No video formats found", ignoreCase = true) ||
+            rawMsg.contains("empty media response", ignoreCase = true) ||
+            rawMsg.contains("login required", ignoreCase = true)
+        ) {
+            throw IllegalStateException(
+                "Instagram gönderisi çözümlenemedi. Oturum çerezinizin süresi dolmuş veya gönderi gizli/kısıtlı olabilir; 'Instagram ile Oturum Aç' üzerinden yeniden giriş yapıp tekrar deneyin."
+            )
+        }
+
         throw IllegalStateException(
             com.ulgentube.app.util.ErrorMessageSanitizer.sanitize(
-                throwable = ytResult.exceptionOrNull() ?: fastResult.exceptionOrNull(),
+                throwable = rawError,
                 fallback = "Instagram içeriği analiz edilemedi. Ayarlar'dan 'Tarayıcı ile Giriş Yap' seçeneğiyle Instagram oturumu açabilirsiniz."
             )
         )

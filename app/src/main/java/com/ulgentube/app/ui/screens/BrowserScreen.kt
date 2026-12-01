@@ -12,6 +12,12 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -67,18 +73,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.ulgentube.app.ui.theme.CoralPink
-import com.ulgentube.app.ui.theme.ElectricPurple
-import com.ulgentube.app.ui.theme.EmeraldSuccess
-import com.ulgentube.app.ui.theme.UlgenPrimaryGradient
-import com.ulgentube.app.ui.theme.UlgenSubtleGradient
 import java.net.URLEncoder
 import java.util.Locale
 
@@ -124,6 +124,11 @@ fun BrowserScreen(
 
     val sniffedUrls = remember { mutableStateListOf<String>() }
     var showSniffedSheet by remember { mutableStateOf(false) }
+    val animatedLoadProgress by animateFloatAsState(
+        targetValue = loadProgress / 100f,
+        animationSpec = tween(180),
+        label = "browser_load_progress"
+    )
 
     BackHandler(enabled = canGoBack) {
         webViewRef?.goBack()
@@ -212,7 +217,7 @@ fun BrowserScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Search,
                                     contentDescription = null,
-                                    tint = ElectricPurple,
+                                    tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(18.dp)
                                 )
                             },
@@ -230,12 +235,12 @@ fun BrowserScreen(
                                     }
                                 }
                             } else null,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(12.dp),
                             textStyle = MaterialTheme.typography.bodySmall,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                             keyboardActions = KeyboardActions(onGo = { navigateTo(addressInput) }),
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = ElectricPurple,
+                                focusedBorderColor = MaterialTheme.colorScheme.primary,
                                 unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
                                 focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh
@@ -269,22 +274,30 @@ fun BrowserScreen(
                             )
                             Surface(
                                 onClick = { navigateTo(link.url) },
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 color = if (isActive) {
-                                    ElectricPurple.copy(alpha = 0.2f)
+                                    MaterialTheme.colorScheme.primaryContainer
                                 } else {
                                     MaterialTheme.colorScheme.surfaceContainerHigh
                                 },
                                 border = BorderStroke(
                                     1.dp,
-                                    if (isActive) ElectricPurple else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                    if (isActive) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant
+                                    }
                                 )
                             ) {
                                 Text(
                                     text = link.name,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isActive) ElectricPurple else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (isActive) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                 )
                             }
@@ -294,13 +307,17 @@ fun BrowserScreen(
             }
 
             // Sayfa Yükleme İlerleme Çizgisi
-            AnimatedVisibility(visible = loadProgress in 1..99) {
+            AnimatedVisibility(
+                visible = loadProgress in 1..99,
+                enter = fadeIn(tween(150)),
+                exit = fadeOut(tween(220))
+            ) {
                 LinearProgressIndicator(
-                    progress = { loadProgress / 100f },
+                    progress = { animatedLoadProgress },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(3.dp),
-                    color = CoralPink,
+                    color = MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
                 )
             }
@@ -411,12 +428,16 @@ fun BrowserScreen(
             horizontalAlignment = Alignment.End,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (sniffedUrls.isNotEmpty()) {
+            AnimatedVisibility(
+                visible = sniffedUrls.isNotEmpty(),
+                enter = scaleIn() + fadeIn(),
+                exit = scaleOut() + fadeOut()
+            ) {
                 Surface(
                     onClick = { showSniffedSheet = true },
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.94f),
-                    border = BorderStroke(1.dp, EmeraldSuccess),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     shadowElevation = 4.dp
                 ) {
                     Row(
@@ -427,7 +448,7 @@ fun BrowserScreen(
                         Icon(
                             imageVector = Icons.Rounded.Radar,
                             contentDescription = "Yakalanan Akışlar",
-                            tint = EmeraldSuccess,
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(15.dp)
                         )
                         Text(
@@ -456,7 +477,7 @@ fun BrowserScreen(
                     Icon(
                         imageVector = Icons.Rounded.Download,
                         contentDescription = "Medyayı Çözümle",
-                        tint = Color.White,
+                        tint = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -470,7 +491,7 @@ fun BrowserScreen(
         ModalBottomSheet(
             onDismissRequest = { showSniffedSheet = false },
             sheetState = sheetState,
-            shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
             containerColor = MaterialTheme.colorScheme.surface
         ) {
             Column(
@@ -494,13 +515,13 @@ fun BrowserScreen(
                             modifier = Modifier
                                 .size(36.dp)
                                 .clip(CircleShape)
-                                .background(UlgenSubtleGradient),
+                                .background(MaterialTheme.colorScheme.primaryContainer),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Radar,
                                 contentDescription = null,
-                                tint = EmeraldSuccess,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -536,9 +557,10 @@ fun BrowserScreen(
                                 showSniffedSheet = false
                                 onAnalyzeUrl(mediaUrl)
                             },
+                            modifier = Modifier.animateItem(),
                             shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
                         ) {
                             Row(
                                 modifier = Modifier
@@ -548,14 +570,14 @@ fun BrowserScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = ElectricPurple.copy(alpha = 0.16f)
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer
                                 ) {
                                     Text(
                                         text = extBadge,
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
-                                        color = ElectricPurple,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                     )
                                 }
@@ -570,7 +592,7 @@ fun BrowserScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Download,
                                     contentDescription = "Çözümle",
-                                    tint = CoralPink,
+                                    tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }

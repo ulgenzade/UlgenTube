@@ -4,8 +4,16 @@ import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,7 +38,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Bookmarks
@@ -88,9 +95,7 @@ import com.ulgentube.app.ui.components.PinHashUtil
 import com.ulgentube.app.ui.components.PinSetupDialog
 import com.ulgentube.app.ui.components.UlgenSwitch
 import com.ulgentube.app.ui.components.bounceClick
-import com.ulgentube.app.ui.theme.ElectricPurple
 import com.ulgentube.app.ui.theme.EmeraldSuccess
-import com.ulgentube.app.ui.theme.UlgenPrimaryGradient
 import com.ulgentube.app.util.FormatUtils
 
 private val VIDEO_QUALITY_OPTIONS = listOf("2160p", "1080p", "720p", "480p")
@@ -161,6 +166,10 @@ fun SettingsScreen(
     onClearTempCache: () -> Unit = {},
     onExportBackup: (Uri) -> Unit = {},
     onImportBackup: (Uri) -> Unit = {},
+    isCheckingAppUpdate: Boolean = false,
+    hasAvailableAppUpdate: Boolean = false,
+    onCheckAppUpdate: () -> Unit = {},
+    onOpenUpdateDialog: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -225,12 +234,28 @@ fun SettingsScreen(
         activePage = null
     }
 
-    LazyColumn(
+    AnimatedContent(
+        targetState = activePage,
         modifier = modifier.fillMaxSize(),
+        transitionSpec = {
+            if (initialState == null && targetState != null) {
+                (slideInHorizontally(tween(260)) { it / 4 } + fadeIn(tween(220))) togetherWith
+                    (slideOutHorizontally(tween(220)) { -it / 6 } + fadeOut(tween(150)))
+            } else if (initialState != null && targetState == null) {
+                (slideInHorizontally(tween(260)) { -it / 4 } + fadeIn(tween(220))) togetherWith
+                    (slideOutHorizontally(tween(220)) { it / 6 } + fadeOut(tween(150)))
+            } else {
+                fadeIn(tween(200)) togetherWith fadeOut(tween(150))
+            }
+        },
+        label = "settings_page_navigation"
+    ) { currentActivePage ->
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        if (activePage == null) {
+        if (currentActivePage == null) {
             item(key = "settings_hub_title") {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
@@ -248,7 +273,7 @@ fun SettingsScreen(
             }
 
             item(key = "settings_hub_categories") {
-                val diagCount = remember(activePage) {
+                val diagCount = remember(currentActivePage) {
                     com.ulgentube.app.util.DiagnosticLogManager.getEntryCount(context)
                 }
                 val categories = listOf(
@@ -283,9 +308,8 @@ fun SettingsScreen(
                     categories.forEach { (page, icon, badge) ->
                         Surface(
                             onClick = { activePage = page },
-                            shape = RoundedCornerShape(18.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer
                         ) {
                             Row(
                                 modifier = Modifier
@@ -296,16 +320,16 @@ fun SettingsScreen(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(42.dp)
+                                        .size(40.dp)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)),
+                                        .background(MaterialTheme.colorScheme.primaryContainer),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = icon,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.size(21.dp)
+                                        modifier = Modifier.size(20.dp)
                                     )
                                 }
                                 Column(
@@ -328,26 +352,20 @@ fun SettingsScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh
-                                ) {
-                                    Text(
-                                        text = badge,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
-                                }
+                                Text(
+                                    text = badge,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1
+                                )
                             }
                         }
                     }
                 }
             }
         } else {
-            val currentPage = activePage!!
+            val currentPage = currentActivePage
             item(key = "settings_subpage_header") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -384,7 +402,7 @@ fun SettingsScreen(
         }
 
         // Görünüm Kartı
-        if (activePage == SettingsPage.APPEARANCE) {
+        if (currentActivePage == SettingsPage.APPEARANCE) {
         item(key = "appearance_card") {
             SettingsGroupCard(title = "Görünüm") {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -421,7 +439,7 @@ fun SettingsScreen(
         }
 
         // Varsayılan Kalite ve Formatlar
-        if (activePage == SettingsPage.DOWNLOADS) {
+        if (currentActivePage == SettingsPage.DOWNLOADS) {
         item(key = "quality_card") {
             SettingsGroupCard(title = "Varsayılan Kalite") {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -462,7 +480,7 @@ fun SettingsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SettingsSwitchRow(
                         icon = Icons.Rounded.FlashOn,
-                        title = "Zero-Friction Anında Sessiz İndir",
+                        title = "Paylaşınca Otomatik İndir",
                         subtitle = "Paylaşımda 2.5 sn geri sayımlı mini kapsül ile otomatik indirir",
                         checked = settings.zeroFrictionShareMode,
                         onCheckedChange = onSetZeroFrictionShareMode
@@ -528,7 +546,7 @@ fun SettingsScreen(
         }
 
         // Özel İçerik & Çerezler Kartı
-        if (activePage == SettingsPage.ENGINE_ACCOUNTS) {
+        if (currentActivePage == SettingsPage.ENGINE_ACCOUNTS) {
         item(key = "cookies_card") {
             SettingsGroupCard(
                 title = "Özel İçerik & Çerezler",
@@ -539,9 +557,8 @@ fun SettingsScreen(
                         MaterialTheme.colorScheme.onSurfaceVariant
                     }
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = statusColor.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, statusColor.copy(alpha = 0.35f))
+                        shape = RoundedCornerShape(12.dp),
+                        color = statusColor.copy(alpha = 0.14f)
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -575,7 +592,7 @@ fun SettingsScreen(
                         onCheckedChange = onSetCookiesEnabled
                     )
 
-                    // Snaptube tarzı uygulama içi tek tıkla tarayıcı girişi
+                    // Uygulama içi tek tıkla tarayıcı girişi
                     Button(
                         onClick = { showBrowserLoginDialog = true },
                         modifier = Modifier
@@ -583,35 +600,26 @@ fun SettingsScreen(
                             .height(44.dp)
                             .bounceClick(),
                         shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
-                        contentPadding = PaddingValues()
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(UlgenPrimaryGradient, RoundedCornerShape(12.dp)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Cookie,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = "Oturum Aç (Otomatik cookies.txt Oluştur)",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.Cookie,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Tarayıcı ile Oturum Aç",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
 
                     Text(
@@ -744,7 +752,7 @@ fun SettingsScreen(
         }
 
         // Hız Limiti & Zamanlama Kartı
-        if (activePage == SettingsPage.DOWNLOADS) {
+        if (currentActivePage == SettingsPage.DOWNLOADS) {
         item(key = "speed_schedule_card") {
             SettingsGroupCard(title = "Hız Limiti & Zamanlama") {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -811,7 +819,7 @@ fun SettingsScreen(
         }
 
         // Gelişmiş YouTube & Ses Kartı
-        if (activePage == SettingsPage.AUDIO_PRIVACY) {
+        if (currentActivePage == SettingsPage.AUDIO_PRIVACY) {
         item(key = "advanced_youtube_audio_card") {
             SettingsGroupCard(
                 title = "Gelişmiş YouTube & Ses",
@@ -819,9 +827,8 @@ fun SettingsScreen(
                     val hasToken = !settings.cachedPoToken.isNullOrBlank()
                     val statusColor = if (hasToken) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = statusColor.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, statusColor.copy(alpha = 0.35f))
+                        shape = RoundedCornerShape(12.dp),
+                        color = statusColor.copy(alpha = 0.14f)
                     ) {
                         Text(
                             text = if (hasToken) "PoToken Hazır" else "Token Yok",
@@ -854,7 +861,7 @@ fun SettingsScreen(
                             CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp,
-                                color = ElectricPurple
+                                color = MaterialTheme.colorScheme.primary
                             )
                         } else {
                             Icon(
@@ -962,7 +969,7 @@ fun SettingsScreen(
         }
 
         // Depolama & Yedekleme Kartı
-        if (activePage == SettingsPage.STORAGE_SYSTEM) {
+        if (currentActivePage == SettingsPage.STORAGE_SYSTEM) {
         item(key = "storage_backup_card") {
             SettingsGroupCard(title = "Depolama & Yedekleme") {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1059,13 +1066,12 @@ fun SettingsScreen(
         }
 
         // yt-dlp Güncelleme Kartı
-        if (activePage == SettingsPage.ENGINE_ACCOUNTS) {
+        if (currentActivePage == SettingsPage.ENGINE_ACCOUNTS) {
         item(key = "ytdlp_update_card") {
             Surface(
                 onClick = { if (!isUpdatingYtDlp) onUpdateYtDlp() },
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, ElectricPurple.copy(alpha = 0.4f))
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer
             ) {
                 Row(
                     modifier = Modifier
@@ -1077,21 +1083,21 @@ fun SettingsScreen(
                     Box(
                         modifier = Modifier
                             .size(44.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(UlgenPrimaryGradient),
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer),
                         contentAlignment = Alignment.Center
                     ) {
                         if (isUpdatingYtDlp) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(22.dp),
                                 strokeWidth = 2.5.dp,
-                                color = Color.White
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                         } else {
                             Icon(
                                 imageVector = Icons.Rounded.SystemUpdateAlt,
                                 contentDescription = null,
-                                tint = Color.White,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
@@ -1118,56 +1124,114 @@ fun SettingsScreen(
         }
 
         // Hakkında Kartı
-        if (activePage == null || activePage == SettingsPage.STORAGE_SYSTEM) {
+        if (currentActivePage == null || currentActivePage == SettingsPage.STORAGE_SYSTEM) {
         item(key = "about_card") {
             Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(MaterialTheme.colorScheme.secondaryContainer),
-                        contentAlignment = Alignment.Center
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Info,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.secondaryContainer),
+                            contentAlignment = Alignment.Center
                         ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Info,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "UlgenTube v${BuildConfig.VERSION_NAME}",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = null,
-                                tint = ElectricPurple,
-                                modifier = Modifier.size(14.dp)
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "Reklamsız & Ücretsiz • ${context.packageName}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "Reklamsız & Ücretsiz • ${context.packageName}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    }
+
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
+
+                    if (hasAvailableAppUpdate) {
+                        Button(
+                            onClick = onOpenUpdateDialog,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(42.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SystemUpdateAlt,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Yeni Sürüm Var • Güncelle",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = onCheckAppUpdate,
+                            enabled = !isCheckingAppUpdate,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(42.dp)
+                        ) {
+                            if (isCheckingAppUpdate) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (isCheckingAppUpdate) "Kontrol Ediliyor..." else "Güncelleme Kontrol Et",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     }
                 }
             }
@@ -1176,7 +1240,7 @@ fun SettingsScreen(
         }
 
         // Hata & Teşhis Günlüğü (Tek tıkla kopyala veya .txt olarak paylaş)
-        if (activePage == SettingsPage.STORAGE_SYSTEM) {
+        if (currentActivePage == SettingsPage.STORAGE_SYSTEM) {
         item(key = "section_diagnostics") {
             var logEntryCount by remember {
                 mutableStateOf(com.ulgentube.app.util.DiagnosticLogManager.getEntryCount(context))
@@ -1185,9 +1249,8 @@ fun SettingsScreen(
             var previewText by remember { mutableStateOf("") }
 
             Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer
             ) {
                 Column(
                     modifier = Modifier
@@ -1311,7 +1374,7 @@ fun SettingsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 6.dp),
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHighest
                     ) {
                         Text(
@@ -1332,6 +1395,7 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(12.dp))
         }
     }
+    }
 }
 
 @Composable
@@ -1344,9 +1408,8 @@ private fun HourStepperChip(
 ) {
     val formatted = String.format(java.util.Locale.US, "%02d:00", hour.coerceIn(0, 23))
     Surface(
-        shape = RoundedCornerShape(13.dp),
+        shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
         modifier = modifier
     ) {
         Column(
@@ -1401,9 +1464,8 @@ private fun SettingsGroupCard(
     content: @Composable () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer
     ) {
         Column(
             modifier = Modifier
@@ -1488,34 +1550,39 @@ private fun <T> FlowOptionRow(
     ) {
         options.forEach { (value, label) ->
             val isSelected = value == selected
+            val containerColor by animateColorAsState(
+                targetValue = if (isSelected) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+                animationSpec = tween(180),
+                label = "flow_option_bg"
+            )
+            val contentColor by animateColorAsState(
+                targetValue = if (isSelected) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                animationSpec = tween(180),
+                label = "flow_option_fg"
+            )
             Surface(
                 onClick = { onSelect(value) },
                 modifier = Modifier.bounceClick(),
                 shape = RoundedCornerShape(12.dp),
-                color = if (isSelected) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = if (isSelected) {
-                    null
-                } else {
-                    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                }
+                color = containerColor
             ) {
                 Box(
-                    modifier = Modifier
-                        .then(
-                            if (isSelected) {
-                                Modifier.background(UlgenPrimaryGradient, RoundedCornerShape(12.dp))
-                            } else {
-                                Modifier
-                            }
-                        )
-                        .padding(horizontal = 16.dp, vertical = 9.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = label,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = contentColor,
                         maxLines = 1,
                         softWrap = false
                     )
@@ -1532,7 +1599,7 @@ private fun <T> SegmentedOptionRow(
     onSelect: (T) -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -1544,18 +1611,22 @@ private fun <T> SegmentedOptionRow(
         ) {
             options.forEach { (value, label) ->
                 val isSelected = value == selected
+                val containerColor by animateColorAsState(
+                    targetValue = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                    animationSpec = tween(200),
+                    label = "segmented_option_bg"
+                )
+                val contentColor by animateColorAsState(
+                    targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    animationSpec = tween(200),
+                    label = "segmented_option_fg"
+                )
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .bounceClick()
-                        .clip(RoundedCornerShape(11.dp))
-                        .then(
-                            if (isSelected) {
-                                Modifier.background(UlgenPrimaryGradient)
-                            } else {
-                                Modifier
-                            }
-                        )
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(containerColor)
                         .clickable { onSelect(value) }
                         .padding(vertical = 9.dp),
                     contentAlignment = Alignment.Center
@@ -1564,7 +1635,7 @@ private fun <T> SegmentedOptionRow(
                         text = label,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = contentColor,
                         maxLines = 1,
                         softWrap = false
                     )
@@ -1713,11 +1784,11 @@ fun InAppCookieLoginDialog(
                             runCatching { android.webkit.CookieManager.getInstance().flush() }
                             onSaveAndClose()
                         },
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = Color.White
+                            contentColor = MaterialTheme.colorScheme.onPrimary
                         )
                     ) {
                         Text(
@@ -1742,24 +1813,38 @@ fun InAppCookieLoginDialog(
                     items(sites.size) { idx ->
                         val (name, url) = sites[idx]
                         val selected = selectedSiteIndex == idx
+                        val tabBg by animateColorAsState(
+                            targetValue = if (selected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            animationSpec = tween(180),
+                            label = "login_site_tab_bg"
+                        )
+                        val tabFg by animateColorAsState(
+                            targetValue = if (selected) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            animationSpec = tween(180),
+                            label = "login_site_tab_fg"
+                        )
                         Surface(
                             onClick = {
                                 selectedSiteIndex = idx
                                 targetUrl = url
                                 activeHost = name
                             },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (selected) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHigh
-                            }
+                            shape = RoundedCornerShape(12.dp),
+                            color = tabBg
                         ) {
                             Text(
                                 text = name,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = tabFg,
                                 maxLines = 1,
                                 softWrap = false,
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
@@ -1769,20 +1854,30 @@ fun InAppCookieLoginDialog(
                 }
 
                 // 3) Yükleme ilerleme çubuğu
-                if (loadProgress in 1..99) {
-                    androidx.compose.material3.LinearProgressIndicator(
-                        progress = { loadProgress / 100f },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(2.5.dp),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
-                    )
-                } else {
+                val animatedProgress by animateFloatAsState(
+                    targetValue = (loadProgress / 100f).coerceIn(0f, 1f),
+                    animationSpec = tween(durationMillis = 180),
+                    label = "webview_load_progress"
+                )
+                Box(modifier = Modifier.fillMaxWidth()) {
                     HorizontalDivider(
                         thickness = 0.5.dp,
                         color = MaterialTheme.colorScheme.outlineVariant
                     )
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = loadProgress in 1..99,
+                        enter = fadeIn(tween(150)),
+                        exit = fadeOut(tween(250))
+                    ) {
+                        androidx.compose.material3.LinearProgressIndicator(
+                            progress = { animatedProgress },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.5.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                        )
+                    }
                 }
 
                 // 4) Kenardan kenara, kırpılmamış (no-clip) gerçek mobil WebView

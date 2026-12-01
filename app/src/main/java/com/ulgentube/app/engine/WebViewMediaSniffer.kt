@@ -33,19 +33,26 @@ import kotlin.coroutines.resume
  */
 object WebViewMediaSniffer {
 
-    private const val SNIFF_TIMEOUT_MS = 11_000L
+    private const val SNIFF_TIMEOUT_MS = 14_000L
 
     @SuppressLint("SetJavaScriptEnabled")
     suspend fun extractInstagramWithWebView(
         context: Context,
         originalUrl: String,
-        shortcode: String?
+        shortcode: String?,
+        hasAuthenticatedSession: Boolean = false
     ): ExtractedMedia? {
-        val targetUrl = if (!shortcode.isNullOrBlank()) {
+        val embedUrl = if (!shortcode.isNullOrBlank()) {
             "https://www.instagram.com/p/$shortcode/embed/captioned/"
         } else {
             originalUrl
         }
+        val directPostUrl = if (!shortcode.isNullOrBlank()) {
+            "https://www.instagram.com/p/$shortcode/"
+        } else {
+            originalUrl
+        }
+        val targetUrl = if (hasAuthenticatedSession) directPostUrl else embedUrl
         if (!NetworkSecurityGuard.isSafePublicUrl(targetUrl)) return null
 
         return withTimeoutOrNull(SNIFF_TIMEOUT_MS) {
@@ -56,6 +63,7 @@ object WebViewMediaSniffer {
                         val interceptedVideos = Collections.synchronizedSet(linkedSetOf<String>())
                         val interceptedImages = Collections.synchronizedSet(linkedSetOf<String>())
                         var completed = false
+                        var triedDirectFallback = hasAuthenticatedSession
 
                         val wv = WebView(context.applicationContext).apply {
                             settings.javaScriptEnabled = true
@@ -68,7 +76,9 @@ object WebViewMediaSniffer {
                                 "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
                         }
                         webView = wv
-                        CookieManager.getInstance().setAcceptCookie(true)
+                        val cm = CookieManager.getInstance()
+                        cm.setAcceptCookie(true)
+                        runCatching { cm.setAcceptThirdPartyCookies(wv, true) }
 
                         fun finishWith(result: ExtractedMedia?) {
                             if (!completed && cont.isActive) {
@@ -86,11 +96,15 @@ object WebViewMediaSniffer {
                                 (function() {
                                     var videos = [];
                                     var images = [];
-                                    document.querySelectorAll('video, video source').forEach(function(v) {
+                                    document.querySelectorAll('article video, main video, video, video source').forEach(function(v) {
                                         if (v.src && v.src.startsWith('http')) videos.push(v.src);
                                     });
                                     document.querySelectorAll('img.EmbeddedMediaImage, article img, main img').forEach(function(img) {
-                                        if (img.src && img.src.startsWith('http') && !img.src.includes('s150x150') && !img.src.includes('profile_pic')) {
+                                        var w = img.naturalWidth || img.width || 0;
+                                        if (img.src && img.src.startsWith('http') &&
+                                            !img.src.includes('s150x150') &&
+                                            !img.src.includes('profile_pic') &&
+                                            (w === 0 || w >= 200)) {
                                             images.push(img.src);
                                         }
                                     });
@@ -99,6 +113,14 @@ object WebViewMediaSniffer {
                                     vMatches.forEach(function(m) {
                                         var u = m.split('"')[3];
                                         if (u) videos.push(u);
+                                    });
+                                    var vvBlocks = html.match(/"video_versions"\s*:\s*\[[^\]]+\]/g) || [];
+                                    vvBlocks.forEach(function(blk) {
+                                        var urls = blk.match(/"url"\s*:\s*"(https?:[^"]+)"/g) || [];
+                                        if (urls.length > 0) {
+                                            var u = urls[0].split('"')[3];
+                                            if (u) videos.push(u);
+                                        }
                                     });
                                     var iMatches = html.match(/"display_url"\s*:\s*"(https?:[^"]+)"/g) || [];
                                     iMatches.forEach(function(m) {
@@ -147,6 +169,11 @@ object WebViewMediaSniffer {
                                 val allImages = uncroppedImages.ifEmpty { rawAllImages }
 
                                 if (allVideos.isEmpty() && allImages.isEmpty()) {
+                                    if (!triedDirectFallback && NetworkSecurityGuard.isSafePublicUrl(directPostUrl) && !completed) {
+                                        triedDirectFallback = true
+                                        view.loadUrl(directPostUrl)
+                                        return@evaluateJavascript
+                                    }
                                     finishWith(null)
                                     return@evaluateJavascript
                                 }
@@ -154,7 +181,11 @@ object WebViewMediaSniffer {
                                 val videoOptions = allVideos.mapIndexed { idx, vUrl ->
                                     MediaFormatOption(
                                         id = "ig_wv_video_${idx + 1}",
-                                        label = "1080p Instagram Video",
+                                        label = if (allVideos.size > 1) {
+                                            "Instagram Video ${idx + 1}"
+                                        } else {
+                                            "1080p Instagram Video"
+                                        },
                                         sublabel = "Instagram Doğrudan",
                                         category = MediaCategory.VIDEO,
                                         extension = "mp4",
@@ -223,9 +254,10 @@ object WebViewMediaSniffer {
 
                             override fun onPageFinished(view: WebView, loadedUrl: String?) {
                                 super.onPageFinished(view, loadedUrl)
+                                val delayMs = if (triedDirectFallback) 1500L else 1000L
                                 view.postDelayed({
                                     if (!completed) probeDomAndFinish(view)
-                                }, 900L)
+                                }, delayMs)
                             }
                         }
 

@@ -7,6 +7,7 @@ import com.ulgentube.app.data.local.DownloadDao
 import com.ulgentube.app.data.local.FollowedChannelDao
 import com.ulgentube.app.data.local.SettingsRepository
 import com.ulgentube.app.data.local.UlgenTubeDatabase
+import com.ulgentube.app.engine.AppUpdateManager
 import com.ulgentube.app.engine.ChannelFeedChecker
 import com.ulgentube.app.engine.CookieRepository
 import com.ulgentube.app.engine.HybridMediaExtractor
@@ -49,6 +50,7 @@ interface AppContainer {
     val localFfmpegProcessor: LocalFfmpegProcessor
     val miniAudioPlayerManager: MiniAudioPlayerManager
     val downloadRepository: DownloadRepository
+    val appUpdateManager: AppUpdateManager
 }
 
 /**
@@ -187,6 +189,13 @@ class DefaultAppContainer(
             youTubePoTokenProvider = youTubePoTokenProvider,
             backupRestoreManager = backupRestoreManager,
             parallelRangeDownloader = parallelRangeDownloader
+        )
+    }
+
+    override val appUpdateManager: AppUpdateManager by lazy {
+        AppUpdateManager(
+            context = applicationContext,
+            okHttpClient = okHttpClient
         )
     }
 }

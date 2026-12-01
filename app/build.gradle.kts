@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -43,12 +45,36 @@ android {
         }
     }
 
+    signingConfigs {
+        val keystorePropsFile = rootProject.file("keystore.properties")
+        if (keystorePropsFile.exists()) {
+            val props = Properties().apply {
+                keystorePropsFile.inputStream().use { load(it) }
+            }
+            val storePath = props.getProperty("storeFile").orEmpty()
+            val storePass = props.getProperty("storePassword").orEmpty()
+            val aliasName = props.getProperty("keyAlias").orEmpty()
+            val keyPass = props.getProperty("keyPassword").orEmpty()
+            val keystoreFile = if (storePath.isNotBlank()) rootProject.file(storePath) else null
+            if (keystoreFile != null && keystoreFile.exists() &&
+                storePass.isNotBlank() && aliasName.isNotBlank() && keyPass.isNotBlank()
+            ) {
+                create("release") {
+                    storeFile = keystoreFile
+                    storePassword = storePass
+                    keyAlias = aliasName
+                    keyPassword = keyPass
+                }
+            }
+        }
+    }
+
     buildTypes {
         release {
             // youtubedl-android (Jackson reflection) ve Media3 kararlılığı için R8 kapalı
             isMinifyEnabled = false
             isShrinkResources = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

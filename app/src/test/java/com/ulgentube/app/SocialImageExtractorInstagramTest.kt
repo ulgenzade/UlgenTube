@@ -69,4 +69,40 @@ class SocialImageExtractorInstagramTest {
         assertNull(emptyTitle)
         assertNull(emptyAuthor)
     }
+
+    @Test
+    fun instagramShortcodeToMediaId_convertsStandardAndRejectsInvalid() {
+        // Bilinen Instagram shortcode: Cx1234 -> standart Base64url decoding doğrulaması
+        // B -> 1, C -> 2, D -> 3 ... : "BC" = 1*64 + 2 = 66
+        assertEquals("66", SocialImageExtractor.instagramShortcodeToMediaId("BC"))
+        // Raporlanan kullanıcı örneği: DgSEDGdIdkt geçerli sayısal media_id üretmeli
+        val converted = SocialImageExtractor.instagramShortcodeToMediaId("DgSEDGdIdkt")
+        assertTrue(!converted.isNullOrBlank() && converted.all(Char::isDigit))
+        assertNull(SocialImageExtractor.instagramShortcodeToMediaId(""))
+        assertNull(SocialImageExtractor.instagramShortcodeToMediaId("invalid!slug"))
+    }
+
+    @Test
+    fun appendDownscaleIfSingleResolution_preservesMultiVideoCarouselWithoutDownscales() {
+        val slide1 = com.ulgentube.app.domain.model.MediaFormatOption(
+            id = "slide_1",
+            label = "Slayt 1 • 1080p Video",
+            sublabel = "Instagram Doğrudan",
+            category = com.ulgentube.app.domain.model.MediaCategory.VIDEO,
+            extension = "mp4",
+            resolutionHeight = 1080,
+            directUrl = "https://cdn.example.com/1.mp4"
+        )
+        val slide2 = slide1.copy(
+            id = "slide_2",
+            label = "Slayt 2 • 1080p Video",
+            directUrl = "https://cdn.example.com/2.mp4"
+        )
+
+        val multiResult = extractor.appendDownscaleIfSingleResolution(listOf(slide1, slide2))
+        assertEquals(2, multiResult.size)
+
+        val singleResult = extractor.appendDownscaleIfSingleResolution(listOf(slide1))
+        assertTrue(singleResult.size > 1)
+    }
 }

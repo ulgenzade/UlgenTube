@@ -2,6 +2,7 @@ package com.ulgentube.app.ui.components
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -10,6 +11,8 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -105,11 +108,6 @@ import com.ulgentube.app.domain.model.PlatformType
 import com.ulgentube.app.domain.model.PlaylistEntry
 import com.ulgentube.app.domain.model.SubtitleOption
 import com.ulgentube.app.ui.theme.AmberWarning
-import com.ulgentube.app.ui.theme.CoralPink
-import com.ulgentube.app.ui.theme.ElectricPurple
-import com.ulgentube.app.ui.theme.EmeraldSuccess
-import com.ulgentube.app.ui.theme.UlgenPrimaryGradient
-import com.ulgentube.app.ui.theme.UlgenSubtleGradient
 import com.ulgentube.app.ui.viewmodel.AnalyzeUiState
 import com.ulgentube.app.ui.viewmodel.SharePopupViewModel
 import com.ulgentube.app.util.FormatUtils
@@ -237,14 +235,14 @@ private fun LoadingSheetSection(
             modifier = Modifier
                 .size(72.dp)
                 .clip(CircleShape)
-                .background(UlgenSubtleGradient),
+                .background(MaterialTheme.colorScheme.primaryContainer),
             contentAlignment = Alignment.Center
         ) {
             CircularProgressIndicator(
                 modifier = Modifier.size(44.dp),
                 strokeWidth = 3.5.dp,
-                color = ElectricPurple,
-                trackColor = CoralPink.copy(alpha = 0.22f)
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
             )
         }
 
@@ -390,7 +388,7 @@ private fun ErrorSheetSection(
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = Color.White
+                    contentColor = MaterialTheme.colorScheme.onPrimary
                 )
             ) {
                 Icon(
@@ -433,7 +431,7 @@ private fun ErrorSheetSection(
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (suggestsLogin) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.primary,
-                        contentColor = if (suggestsLogin) MaterialTheme.colorScheme.onSurface else Color.White
+                        contentColor = if (suggestsLogin) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onPrimary
                     )
                 ) {
                     Row(
@@ -511,12 +509,33 @@ private fun SuccessSheetSection(
     }
 
     // 1. Duplicate Uyarı Banner'ı
-    Column(modifier = Modifier.fillMaxWidth()) {
-        if (duplicateTask != null) {
-            DuplicateWarningBanner(
-                onOpen = { onOpenDuplicate(duplicateTask) }
+    var lastDuplicateTask by remember { mutableStateOf(duplicateTask) }
+    if (duplicateTask != null) {
+        lastDuplicateTask = duplicateTask
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
             )
-            Spacer(modifier = Modifier.height(10.dp))
+    ) {
+        AnimatedVisibility(
+            visible = duplicateTask != null,
+            enter = fadeIn(tween(200)) + expandVertically(),
+            exit = fadeOut(tween(150)) + shrinkVertically()
+        ) {
+            lastDuplicateTask?.let { dupTask ->
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    DuplicateWarningBanner(
+                        onOpen = { onOpenDuplicate(dupTask) }
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+            }
         }
 
         // Üst Medya Özet Kartı
@@ -772,25 +791,32 @@ private fun SuccessSheetSection(
                 if (hasAudioTracks) {
                     item(key = "opt_dub") {
                         val expanded = activeOptionPanel == "dub"
+                        val isHighlighted = expanded || selectedAudioTrack?.isDefault == false
+                        val chipContainer by animateColorAsState(
+                            targetValue = if (isHighlighted) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            animationSpec = tween(180),
+                            label = "opt_dub_bg"
+                        )
+                        val chipContent by animateColorAsState(
+                            targetValue = if (isHighlighted) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            animationSpec = tween(180),
+                            label = "opt_dub_fg"
+                        )
                         val dubLabel = selectedAudioTrack?.label?.substringBefore(" (") ?: "Varsayılan"
                         Surface(
                             onClick = {
                                 activeOptionPanel = if (expanded) null else "dub"
                             },
                             shape = RoundedCornerShape(10.dp),
-                            color = if (expanded || selectedAudioTrack?.isDefault == false) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHigh
-                            },
-                            border = BorderStroke(
-                                0.8.dp,
-                                if (expanded || selectedAudioTrack?.isDefault == false) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                                } else {
-                                    MaterialTheme.colorScheme.outlineVariant
-                                }
-                            )
+                            color = chipContainer
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
@@ -800,20 +826,20 @@ private fun SuccessSheetSection(
                                 Icon(
                                     imageVector = Icons.Rounded.RecordVoiceOver,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = if (isHighlighted) chipContent else MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Text(
                                     text = "Dublaj: $dubLabel",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                    color = chipContent,
                                     maxLines = 1
                                 )
                                 Icon(
                                     imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = chipContent.copy(alpha = 0.78f),
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
@@ -824,25 +850,32 @@ private fun SuccessSheetSection(
                 if (hasSubtitles) {
                     item(key = "opt_sub") {
                         val expanded = activeOptionPanel == "sub"
+                        val isHighlighted = expanded || selectedSubtitleLang != null
+                        val chipContainer by animateColorAsState(
+                            targetValue = if (isHighlighted) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            animationSpec = tween(180),
+                            label = "opt_sub_bg"
+                        )
+                        val chipContent by animateColorAsState(
+                            targetValue = if (isHighlighted) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            animationSpec = tween(180),
+                            label = "opt_sub_fg"
+                        )
                         val subLabel = media.subtitles.firstOrNull { it.langCode == selectedSubtitleLang }?.label ?: "Kapalı"
                         Surface(
                             onClick = {
                                 activeOptionPanel = if (expanded) null else "sub"
                             },
                             shape = RoundedCornerShape(10.dp),
-                            color = if (expanded || selectedSubtitleLang != null) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHigh
-                            },
-                            border = BorderStroke(
-                                0.8.dp,
-                                if (expanded || selectedSubtitleLang != null) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                                } else {
-                                    MaterialTheme.colorScheme.outlineVariant
-                                }
-                            )
+                            color = chipContainer
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
@@ -852,20 +885,20 @@ private fun SuccessSheetSection(
                                 Icon(
                                     imageVector = Icons.Rounded.ClosedCaption,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = if (isHighlighted) chipContent else MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Text(
                                     text = "Altyazı: $subLabel",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                    color = chipContent,
                                     maxLines = 1
                                 )
                                 Icon(
                                     imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = chipContent.copy(alpha = 0.78f),
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
@@ -879,6 +912,24 @@ private fun SuccessSheetSection(
                         val (activeStart, activeEnd) = resolveClipBounds()
                         val hasActiveClip = activeStart != null && activeEnd != null
                         val highlighted = expanded || hasActiveClip
+                        val chipContainer by animateColorAsState(
+                            targetValue = if (highlighted) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            animationSpec = tween(180),
+                            label = "opt_clip_bg"
+                        )
+                        val chipContent by animateColorAsState(
+                            targetValue = if (highlighted) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            animationSpec = tween(180),
+                            label = "opt_clip_fg"
+                        )
                         val clipChipLabel = if (hasActiveClip) {
                             val s = FormatUtils.formatDuration(activeStart ?: 0L).ifBlank { "00:00" }
                             val e = FormatUtils.formatDuration(activeEnd ?: totalDuration).ifBlank { "00:00" }
@@ -891,19 +942,7 @@ private fun SuccessSheetSection(
                                 activeOptionPanel = if (expanded) null else "clip"
                             },
                             shape = RoundedCornerShape(10.dp),
-                            color = if (highlighted) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHigh
-                            },
-                            border = BorderStroke(
-                                0.8.dp,
-                                if (highlighted) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                                } else {
-                                    MaterialTheme.colorScheme.outlineVariant
-                                }
-                            )
+                            color = chipContainer
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
@@ -913,20 +952,20 @@ private fun SuccessSheetSection(
                                 Icon(
                                     imageVector = Icons.Rounded.ContentCut,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = if (highlighted) chipContent else MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Text(
                                     text = clipChipLabel,
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = if (hasActiveClip) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                    color = chipContent,
                                     maxLines = 1
                                 )
                                 Icon(
                                     imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = chipContent.copy(alpha = 0.78f),
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
@@ -945,9 +984,8 @@ private fun SuccessSheetSection(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 8.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer
                 ) {
                     LazyRow(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -955,23 +993,37 @@ private fun SuccessSheetSection(
                     ) {
                         items(media.audioTracks, key = { it.id }) { track ->
                             val isSelected = selectedAudioTrack?.id == track.id
+                            val trackBg by animateColorAsState(
+                                targetValue = if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                animationSpec = tween(180),
+                                label = "dub_track_bg"
+                            )
+                            val trackFg by animateColorAsState(
+                                targetValue = if (isSelected) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                animationSpec = tween(180),
+                                label = "dub_track_fg"
+                            )
                             Surface(
                                 onClick = {
                                     selectedAudioTrack = track
                                     activeOptionPanel = null
                                 },
                                 shape = RoundedCornerShape(10.dp),
-                                color = if (isSelected) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerHigh
-                                }
+                                color = trackBg
                             ) {
                                 Text(
                                     text = if (track.isDefault) "${track.label} (Varsayılan)" else track.label,
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = trackFg,
                                     maxLines = 1,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                                 )
@@ -1078,7 +1130,11 @@ private fun SuccessSheetSection(
         AnimatedContent(
             targetState = selectedTab,
             transitionSpec = {
-                fadeIn(tween(200)) togetherWith fadeOut(tween(150))
+                val forward = availableTabs.indexOf(targetState) >= availableTabs.indexOf(initialState)
+                val slideOffset = { fullWidth: Int -> if (forward) fullWidth / 10 else -fullWidth / 10 }
+                val exitOffset = { fullWidth: Int -> if (forward) -fullWidth / 10 else fullWidth / 10 }
+                (slideInHorizontally(tween(220), slideOffset) + fadeIn(tween(220))) togetherWith
+                    (slideOutHorizontally(tween(160), exitOffset) + fadeOut(tween(150)))
             },
             label = "sheet_tab_content"
         ) { tab ->
@@ -1146,9 +1202,9 @@ private fun DuplicateWarningBanner(
     onOpen: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         color = AmberWarning.copy(alpha = 0.14f),
-        border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.45f))
+        border = BorderStroke(0.8.dp, AmberWarning.copy(alpha = 0.35f))
     ) {
         Row(
             modifier = Modifier
@@ -1231,38 +1287,27 @@ private fun QuickDownloadActionRow(
                     .weight(1f)
                     .height(46.dp)
                     .bounceClick(),
-                shape = RoundedCornerShape(15.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
-                contentPadding = PaddingValues()
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                contentPadding = PaddingValues(horizontal = 8.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(UlgenPrimaryGradient, RoundedCornerShape(15.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        modifier = Modifier.padding(horizontal = 8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Bolt,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Text(
-                            text = if (videoBadge.isNotBlank()) "Hızlı $videoBadge" else "Hızlı Video",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
+                Icon(
+                    imageVector = Icons.Rounded.Bolt,
+                    contentDescription = null,
+                    modifier = Modifier.size(17.dp)
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(
+                    text = if (videoBadge.isNotBlank()) "Hızlı $videoBadge" else "Hızlı Video",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
 
@@ -1273,9 +1318,8 @@ private fun QuickDownloadActionRow(
                     .weight(1f)
                     .height(46.dp)
                     .bounceClick(),
-                shape = RoundedCornerShape(15.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(1.dp, ElectricPurple.copy(alpha = 0.45f))
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.primaryContainer
             ) {
                 Row(
                     modifier = Modifier
@@ -1287,7 +1331,7 @@ private fun QuickDownloadActionRow(
                     Icon(
                         imageVector = Icons.Rounded.MusicNote,
                         contentDescription = null,
-                        tint = CoralPink,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.size(17.dp)
                     )
                     Spacer(modifier = Modifier.width(5.dp))
@@ -1295,7 +1339,7 @@ private fun QuickDownloadActionRow(
                         text = if (audioBadge.isNotBlank()) "Hızlı $audioBadge" else "Hızlı Ses",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis
@@ -1333,15 +1377,19 @@ private fun ClipTrimAccordion(
     }
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (expanded) ElectricPurple.copy(alpha = 0.45f)
-            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-        )
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                )
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1357,7 +1405,7 @@ private fun ClipTrimAccordion(
                     Icon(
                         imageVector = Icons.Rounded.ContentCut,
                         contentDescription = null,
-                        tint = if (expanded) CoralPink else MaterialTheme.colorScheme.primary,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
@@ -1378,8 +1426,8 @@ private fun ClipTrimAccordion(
 
             AnimatedVisibility(
                 visible = expanded,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically()
+                enter = fadeIn(tween(180)) + expandVertically(),
+                exit = fadeOut(tween(140)) + shrinkVertically()
             ) {
                 Column(
                     modifier = Modifier
@@ -1400,10 +1448,10 @@ private fun ClipTrimAccordion(
                             singleLine = true,
                             isError = clipErrorMessage != null,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.weight(1f),
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = ElectricPurple,
+                                focusedBorderColor = MaterialTheme.colorScheme.primary,
                                 unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
                             )
                         )
@@ -1415,10 +1463,10 @@ private fun ClipTrimAccordion(
                             singleLine = true,
                             isError = clipErrorMessage != null,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.weight(1f),
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = ElectricPurple,
+                                focusedBorderColor = MaterialTheme.colorScheme.primary,
                                 unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
                             )
                         )
@@ -1502,7 +1550,7 @@ private fun SubtitleSelectorSection(
                             style = MaterialTheme.typography.labelMedium
                         )
                     },
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(10.dp),
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                         selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
@@ -1525,7 +1573,7 @@ private fun SubtitleSelectorSection(
                             style = MaterialTheme.typography.labelMedium
                         )
                     },
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(10.dp),
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                         selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
@@ -1540,7 +1588,7 @@ private fun SubtitleSelectorSection(
             exit = fadeOut() + shrinkVertically()
         ) {
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh
             ) {
                 Row(
@@ -1592,7 +1640,7 @@ private fun PlaylistSelectionSection(
                 Icon(
                     imageVector = Icons.Rounded.PlaylistPlay,
                     contentDescription = null,
-                    tint = ElectricPurple,
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(22.dp)
                 )
                 Text(
@@ -1629,6 +1677,15 @@ private fun PlaylistSelectionSection(
                 key = { it.id }
             ) { entry ->
                 val checked = entry.id in selectedIds
+                val cardBg by animateColorAsState(
+                    targetValue = if (checked) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainer
+                    },
+                    animationSpec = tween(180),
+                    label = "playlist_item_bg"
+                )
                 Surface(
                     onClick = {
                         selectedIds = if (checked) {
@@ -1638,12 +1695,7 @@ private fun PlaylistSelectionSection(
                         }
                     },
                     shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = if (checked) ElectricPurple.copy(alpha = 0.45f)
-                        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                    )
+                    color = cardBg
                 ) {
                     Row(
                         modifier = Modifier
@@ -1661,7 +1713,7 @@ private fun PlaylistSelectionSection(
                                 }
                             },
                             colors = CheckboxDefaults.colors(
-                                checkedColor = ElectricPurple
+                                checkedColor = MaterialTheme.colorScheme.primary
                             )
                         )
 
@@ -1671,7 +1723,7 @@ private fun PlaylistSelectionSection(
                             modifier = Modifier
                                 .size(width = 58.dp, height = 42.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(UlgenSubtleGradient),
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                             contentAlignment = Alignment.Center
                         ) {
                             if (!entry.thumbnailUrl.isNullOrBlank()) {
@@ -1685,7 +1737,7 @@ private fun PlaylistSelectionSection(
                                 Icon(
                                     imageVector = Icons.Rounded.Videocam,
                                     contentDescription = null,
-                                    tint = ElectricPurple,
+                                    tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -1736,32 +1788,22 @@ private fun PlaylistSelectionSection(
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp),
-                shape = RoundedCornerShape(15.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = Color.Transparent,
-                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
                 ),
-                contentPadding = PaddingValues()
+                contentPadding = PaddingValues(horizontal = 8.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(
-                            if (count > 0) Modifier.background(UlgenPrimaryGradient, RoundedCornerShape(15.dp))
-                            else Modifier
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "Seçilenleri Video İndir ($count)",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = if (count > 0) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 8.dp)
-                    )
-                }
+                Text(
+                    text = "Seçilenleri Video İndir ($count)",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
             OutlinedButton(
@@ -1770,10 +1812,10 @@ private fun PlaylistSelectionSection(
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp),
-                shape = RoundedCornerShape(15.dp),
+                shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(
                     1.dp,
-                    if (count > 0) ElectricPurple.copy(alpha = 0.55f)
+                    if (count > 0) MaterialTheme.colorScheme.outline
                     else MaterialTheme.colorScheme.outlineVariant
                 ),
                 contentPadding = PaddingValues(horizontal = 8.dp)
@@ -1797,9 +1839,8 @@ private fun MediaSummaryHeader(
     onDismiss: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh
     ) {
         Row(
             modifier = Modifier
@@ -1812,7 +1853,7 @@ private fun MediaSummaryHeader(
                 modifier = Modifier
                     .size(width = 96.dp, height = 74.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(UlgenSubtleGradient)
+                    .background(MaterialTheme.colorScheme.surfaceContainer)
                     .then(
                         if (onPreviewClick != null) {
                             Modifier.clickable(onClick = onPreviewClick)
@@ -1833,7 +1874,7 @@ private fun MediaSummaryHeader(
                     Icon(
                         imageVector = Icons.Rounded.Videocam,
                         contentDescription = null,
-                        tint = ElectricPurple,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(30.dp)
                     )
                 }
@@ -1967,7 +2008,7 @@ private fun CategorySegmentedTabs(
     onSelect: (MediaCategory) -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -1985,30 +2026,32 @@ private fun CategorySegmentedTabs(
                     MediaCategory.IMAGE -> "Görsel ($imageCount)" to Icons.Rounded.Image
                 }
 
-                val tabModifier = if (isSelected) {
-                    Modifier
-                        .weight(1f)
-                        .bounceClick()
-                        .clip(RoundedCornerShape(13.dp))
-                        .background(UlgenPrimaryGradient)
-                        .clickable { onSelect(category) }
-                } else {
-                    Modifier
-                        .weight(1f)
-                        .bounceClick()
-                        .clip(RoundedCornerShape(13.dp))
-                        .clickable { onSelect(category) }
-                }
+                val containerColor by animateColorAsState(
+                    targetValue = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                    animationSpec = tween(200),
+                    label = "category_tab_bg"
+                )
+                val contentColor by animateColorAsState(
+                    targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    animationSpec = tween(200),
+                    label = "category_tab_fg"
+                )
 
                 Row(
-                    modifier = tabModifier.padding(vertical = 10.dp, horizontal = 6.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .bounceClick()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(containerColor)
+                        .clickable { onSelect(category) }
+                        .padding(vertical = 10.dp, horizontal = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center
                 ) {
                     Icon(
                         imageVector = icon,
                         contentDescription = null,
-                        tint = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = contentColor,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
@@ -2016,7 +2059,7 @@ private fun CategorySegmentedTabs(
                         text = label,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = contentColor,
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis
@@ -2058,51 +2101,57 @@ private fun FpsFilterBar(
         ) {
             item(key = "fps_all") {
                 val isSelected = selectedFps == null && !onlyHighBitrate
+                val chipBg by animateColorAsState(
+                    targetValue = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    animationSpec = tween(180),
+                    label = "fps_all_bg"
+                )
+                val chipFg by animateColorAsState(
+                    targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    animationSpec = tween(180),
+                    label = "fps_all_fg"
+                )
                 Surface(
                     onClick = onResetFilters,
                     modifier = Modifier.bounceClick(),
-                    shape = RoundedCornerShape(11.dp),
-                    color = if (isSelected) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = if (isSelected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                    shape = RoundedCornerShape(10.dp),
+                    color = chipBg
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .then(
-                                if (isSelected) Modifier.background(UlgenPrimaryGradient, RoundedCornerShape(11.dp))
-                                else Modifier
-                            )
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Tümü",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
+                    Text(
+                        text = "Tümü",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = chipFg,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
                 }
             }
 
             if (hasHighBitrate) {
                 item(key = "high_bitrate") {
+                    val chipBg by animateColorAsState(
+                        targetValue = if (onlyHighBitrate) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        animationSpec = tween(180),
+                        label = "high_bitrate_bg"
+                    )
+                    val chipFg by animateColorAsState(
+                        targetValue = if (onlyHighBitrate) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        animationSpec = tween(180),
+                        label = "high_bitrate_fg"
+                    )
                     Surface(
                         onClick = onToggleHighBitrate,
                         modifier = Modifier.bounceClick(),
-                        shape = RoundedCornerShape(11.dp),
-                        color = if (onlyHighBitrate) CoralPink.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(
-                            1.dp,
-                            if (onlyHighBitrate) CoralPink else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                        )
+                        shape = RoundedCornerShape(10.dp),
+                        color = chipBg
                     ) {
                         Text(
                             text = "Yüksek Bit Hızı",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = if (onlyHighBitrate) FontWeight.Bold else FontWeight.Medium,
-                            color = if (onlyHighBitrate) CoralPink else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = chipFg,
                             maxLines = 1,
                             softWrap = false,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
@@ -2116,21 +2165,27 @@ private fun FpsFilterBar(
                 key = { "fps_$it" }
             ) { fps ->
                 val isSelected = selectedFps == fps
+                val chipBg by animateColorAsState(
+                    targetValue = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    animationSpec = tween(180),
+                    label = "fps_chip_bg"
+                )
+                val chipFg by animateColorAsState(
+                    targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    animationSpec = tween(180),
+                    label = "fps_chip_fg"
+                )
                 Surface(
                     onClick = { onSelectFps(if (isSelected) null else fps) },
                     modifier = Modifier.bounceClick(),
-                    shape = RoundedCornerShape(11.dp),
-                    color = if (isSelected) EmeraldSuccess.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(
-                        1.dp,
-                        if (isSelected) EmeraldSuccess else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                    )
+                    shape = RoundedCornerShape(10.dp),
+                    color = chipBg
                 ) {
                     Text(
                         text = "$fps FPS",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (isSelected) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = chipFg,
                         maxLines = 1,
                         softWrap = false,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
@@ -2208,15 +2263,11 @@ private fun FormatOptionCard(
     Surface(
         onClick = onClick,
         modifier = Modifier.bounceClick(),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(
-            width = 1.dp,
-            color = if (isHighQuality) {
-                ElectricPurple.copy(alpha = 0.35f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-            }
+            width = 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
         )
     ) {
         Row(
@@ -2228,9 +2279,13 @@ private fun FormatOptionCard(
             // Kalite Rozeti
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .background(
-                        if (isHighQuality) UlgenPrimaryGradient else UlgenSubtleGradient
+                        if (isHighQuality) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.primaryContainer
+                        }
                     )
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 contentAlignment = Alignment.Center
@@ -2239,7 +2294,11 @@ private fun FormatOptionCard(
                     text = badgeText,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
-                    color = if (isHighQuality) Color.White else MaterialTheme.colorScheme.primary
+                    color = if (isHighQuality) {
+                        MaterialTheme.colorScheme.onPrimary
+                    } else {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    }
                 )
             }
 
@@ -2310,49 +2369,33 @@ private fun FormatOptionCard(
 @Composable
 private fun FormatBadgePill(tag: String) {
     val lower = tag.lowercase(Locale.ROOT)
-    val (bgColor, textColor, borderColor) = when {
-        lower.contains("hdr") || lower.contains("10-bit") -> Triple(
-            AmberWarning.copy(alpha = 0.18f),
-            AmberWarning,
-            AmberWarning.copy(alpha = 0.45f)
-        )
+    val (bgColor, textColor) = when {
+        lower.contains("hdr") || lower.contains("10-bit") ->
+            MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
 
-        isHighBitrateTag(lower) -> Triple(
-            CoralPink.copy(alpha = 0.16f),
-            CoralPink,
-            CoralPink.copy(alpha = 0.42f)
-        )
+        isHighBitrateTag(lower) ->
+            MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
 
-        lower.contains("120 fps") || lower.contains("60 fps") || lower.contains("50 fps") || lower.contains("fps") -> Triple(
-            EmeraldSuccess.copy(alpha = 0.16f),
-            EmeraldSuccess,
-            EmeraldSuccess.copy(alpha = 0.42f)
-        )
+        lower.contains("120 fps") || lower.contains("60 fps") || lower.contains("50 fps") || lower.contains("fps") ->
+            MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
 
-        lower.contains("ffmpeg") -> Triple(
-            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
-            MaterialTheme.colorScheme.onSecondaryContainer,
-            MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f)
-        )
+        lower.contains("ffmpeg") ->
+            MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
 
-        else -> Triple(
-            MaterialTheme.colorScheme.surfaceContainerHighest,
-            MaterialTheme.colorScheme.onSurfaceVariant,
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-        )
+        else ->
+            MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurfaceVariant
     }
 
     Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = bgColor,
-        border = BorderStroke(0.8.dp, borderColor)
+        shape = RoundedCornerShape(10.dp),
+        color = bgColor
     ) {
         Text(
             text = tag,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
             color = textColor,
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
         )
     }
 }
@@ -2386,34 +2429,23 @@ private fun ImageGridSection(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp),
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
-                contentPadding = PaddingValues()
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                )
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(UlgenPrimaryGradient, RoundedCornerShape(16.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Collections,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = "Tümünü İndir (${images.size} Görsel)",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
+                Icon(
+                    imageVector = Icons.Rounded.Collections,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Tümünü İndir (${images.size} Görsel)",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
             }
             Spacer(modifier = Modifier.height(12.dp))
         }
@@ -2447,16 +2479,16 @@ private fun ImageOptionCard(
     Surface(
         onClick = onClick,
         modifier = Modifier.bounceClick(),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(1.15f)
-                    .background(UlgenSubtleGradient)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             ) {
                 AsyncImage(
                     model = image.url,
@@ -2469,7 +2501,7 @@ private fun ImageOptionCard(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(6.dp),
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(10.dp),
                     color = Color.Black.copy(alpha = 0.72f)
                 ) {
                     Text(
@@ -2501,7 +2533,7 @@ private fun ImageOptionCard(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.primaryContainer,
                     modifier = Modifier.fillMaxWidth()
                 ) {

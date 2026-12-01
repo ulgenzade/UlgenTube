@@ -27,8 +27,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
-import com.ulgentube.app.ui.theme.CoralPink
-import com.ulgentube.app.ui.theme.ElectricPurple
 
 /**
  * Tıklanabilir kart, çip ve butonlara yaylı (spring) basma küçülmesi efekti ekler.
@@ -84,12 +82,20 @@ fun UlgenSwitch(
         label = "switch_scale"
     )
     val trackColor by animateColorAsState(
-        targetValue = if (checked) ElectricPurple else MaterialTheme.colorScheme.surfaceContainerHighest,
+        targetValue = if (checked) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHighest
+        },
         animationSpec = tween(220),
         label = "switch_track_color"
     )
     val thumbColor by animateColorAsState(
-        targetValue = if (checked) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+        targetValue = if (checked) {
+            MaterialTheme.colorScheme.onPrimary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
         animationSpec = tween(220),
         label = "switch_thumb_color"
     )
@@ -112,7 +118,11 @@ fun UlgenSwitch(
                 imageVector = if (checked) Icons.Rounded.Check else Icons.Rounded.Close,
                 contentDescription = null,
                 modifier = Modifier.size(SwitchDefaults.IconSize),
-                tint = if (checked) CoralPink else MaterialTheme.colorScheme.surfaceContainerHighest
+                tint = if (checked) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHighest
+                }
             )
         },
         colors = SwitchDefaults.colors(

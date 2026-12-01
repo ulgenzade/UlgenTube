@@ -5,9 +5,12 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.ulgentube.app.BuildConfig
 import com.ulgentube.app.EngineInitState
 import com.ulgentube.app.UlgenTubeApp
 import com.ulgentube.app.di.AppContainer
+import com.ulgentube.app.engine.AppUpdateInfo
+import com.ulgentube.app.engine.InstallLaunchResult
 import com.ulgentube.app.domain.model.AppSettings
 import com.ulgentube.app.domain.model.DownloadTask
 import com.ulgentube.app.domain.model.EqualizerPreset
@@ -36,6 +39,16 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+
+sealed interface AppUpdateUiState {
+    data object Idle : AppUpdateUiState
+    data object Checking : AppUpdateUiState
+    data class Available(val info: AppUpdateInfo) : AppUpdateUiState
+    data class Downloading(val info: AppUpdateInfo, val progress: Float) : AppUpdateUiState
+    data class ReadyToInstall(val info: AppUpdateInfo, val apkFile: File) : AppUpdateUiState
+    data class Error(val info: AppUpdateInfo?, val message: String) : AppUpdateUiState
+}
 
 /**
  * Ana uygulama ekranları (Ana Sayfa, İndirmelerim, Ayarlar) için merkezi ViewModel.
@@ -119,7 +132,14 @@ class MainViewModel(
     private val _isCheckingChannels = MutableStateFlow(false)
     val isCheckingChannels: StateFlow<Boolean> = _isCheckingChannels.asStateFlow()
 
+    private val _appUpdateState = MutableStateFlow<AppUpdateUiState>(AppUpdateUiState.Idle)
+    val appUpdateState: StateFlow<AppUpdateUiState> = _appUpdateState.asStateFlow()
+
+    private val _showUpdateDialog = MutableStateFlow(false)
+    val showUpdateDialog: StateFlow<Boolean> = _showUpdateDialog.asStateFlow()
+
     private var analyzeJob: Job? = null
+    private var updateDownloadJob: Job? = null
 
     init {
         container.miniAudioPlayerManager.onSavePosition = { taskId, positionMs ->
@@ -142,6 +162,7 @@ class MainViewModel(
                 }
         }
         refreshTempCacheSize()
+        checkForAppUpdate(silent = true)
     }
 
     override fun onCleared() {
@@ -880,6 +901,112 @@ class MainViewModel(
             )
             _isUpdatingYtDlp.value = false
         }
+    }
+
+    fun checkForAppUpdate(silent: Boolean = false) {
+        val current = _appUpdateState.value
+        if (current is AppUpdateUiState.Checking || current is AppUpdateUiState.Downloading) return
+
+        viewModelScope.launch {
+            _appUpdateState.value = AppUpdateUiState.Checking
+            val result = container.appUpdateManager.checkForUpdate()
+            result.fold(
+                onSuccess = { updateInfo ->
+                    if (updateInfo != null) {
+                        _appUpdateState.value = AppUpdateUiState.Available(updateInfo)
+                        _showUpdateDialog.value = true
+                    } else {
+                        _appUpdateState.value = AppUpdateUiState.Idle
+                        if (!silent) {
+                            _studioMessage.value = "En güncel sürümü kullanıyorsunuz (v${BuildConfig.VERSION_NAME})."
+                        }
+                    }
+                },
+                onFailure = { error ->
+                    _appUpdateState.value = AppUpdateUiState.Idle
+                    if (!silent) {
+                        _studioMessage.value = ErrorMessageSanitizer.sanitize(
+                            throwable = error,
+                            fallback = "Uygulama güncellemesi kontrol edilemedi."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun startUpdateDownloadAndInstall(context: Context) {
+        val state = _appUpdateState.value
+        if (state is AppUpdateUiState.ReadyToInstall) {
+            when (container.appUpdateManager.installApk(context, state.apkFile)) {
+                InstallLaunchResult.LAUNCHED -> Unit
+                InstallLaunchResult.NEEDS_UNKNOWN_SOURCES_PERMISSION -> {
+                    _studioMessage.value = "Kurulum iznini açtıktan sonra tekrar 'Şimdi Kur' butonuna basın."
+                }
+                InstallLaunchResult.FAILED -> {
+                    _appUpdateState.value = AppUpdateUiState.Error(
+                        info = state.info,
+                        message = "APK kurulum ekranı başlatılamadı."
+                    )
+                }
+            }
+            return
+        }
+
+        val info = when (state) {
+            is AppUpdateUiState.Available -> state.info
+            is AppUpdateUiState.Error -> state.info
+            else -> null
+        } ?: return
+
+        updateDownloadJob?.cancel()
+        updateDownloadJob = viewModelScope.launch {
+            _appUpdateState.value = AppUpdateUiState.Downloading(info, 0f)
+            val dlResult = container.appUpdateManager.downloadUpdateApk(info) { progress ->
+                _appUpdateState.value = AppUpdateUiState.Downloading(info, progress)
+            }
+            dlResult.fold(
+                onSuccess = { apkFile ->
+                    _appUpdateState.value = AppUpdateUiState.ReadyToInstall(info, apkFile)
+                    when (container.appUpdateManager.installApk(context, apkFile)) {
+                        InstallLaunchResult.LAUNCHED -> Unit
+                        InstallLaunchResult.NEEDS_UNKNOWN_SOURCES_PERMISSION -> {
+                            _studioMessage.value = "Kurulum iznini açtıktan sonra tekrar 'Şimdi Kur' butonuna basın."
+                        }
+                        InstallLaunchResult.FAILED -> {
+                            _appUpdateState.value = AppUpdateUiState.Error(
+                                info = info,
+                                message = "APK indirildi ancak kurulum ekranı başlatılamadı."
+                            )
+                        }
+                    }
+                },
+                onFailure = { error ->
+                    _appUpdateState.value = AppUpdateUiState.Error(
+                        info = info,
+                        message = ErrorMessageSanitizer.sanitize(
+                            throwable = error,
+                            fallback = "Güncelleme paketi indirilemedi."
+                        )
+                    )
+                }
+            )
+        }
+    }
+
+    fun openUpdateDialog() {
+        val state = _appUpdateState.value
+        if (state is AppUpdateUiState.Available ||
+            state is AppUpdateUiState.Downloading ||
+            state is AppUpdateUiState.ReadyToInstall ||
+            (state is AppUpdateUiState.Error && state.info != null)
+        ) {
+            _showUpdateDialog.value = true
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        _showUpdateDialog.value = false
     }
 
     private suspend fun waitForEngineIfInitializing() {

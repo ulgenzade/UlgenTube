@@ -1,5 +1,14 @@
 package com.ulgentube.app.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -8,9 +17,9 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -36,8 +45,10 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -104,14 +115,29 @@ fun DownloadItemCard(
         else -> ({ onOpen(task) })
     }
 
-    val borderColor = when {
-        isSelected -> MaterialTheme.colorScheme.primary
-        isPlayingInMiniPlayer -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-        task.status == DownloadStatus.DOWNLOADING || task.status == DownloadStatus.MERGING ->
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-        task.status == DownloadStatus.FAILED -> MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
-        else -> MaterialTheme.colorScheme.outlineVariant
-    }
+    val borderColor by animateColorAsState(
+        targetValue = if (isSelected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.outlineVariant
+        },
+        animationSpec = tween(durationMillis = 220),
+        label = "card_border_color"
+    )
+    val borderWidth by animateDpAsState(
+        targetValue = if (isSelected) 1.5.dp else 0.5.dp,
+        animationSpec = tween(durationMillis = 220),
+        label = "card_border_width"
+    )
+    val cardContainerColor by animateColorAsState(
+        targetValue = if (isSelected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        animationSpec = tween(durationMillis = 220),
+        label = "card_container_color"
+    )
 
     val metaLine = remember(
         task.platform,
@@ -142,12 +168,8 @@ fun DownloadItemCard(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
-        color = if (isSelected) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
-        },
-        border = BorderStroke(if (isSelected) 1.5.dp else 0.5.dp, borderColor)
+        color = cardContainerColor,
+        border = BorderStroke(borderWidth, borderColor)
     ) {
         Column(
             modifier = Modifier
@@ -201,24 +223,6 @@ fun DownloadItemCard(
                                 contentDescription = if (isPlayingInMiniPlayer) "Duraklat" else "Oynat",
                                 tint = Color.White,
                                 modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-
-                    // Kaldığı yer ilerleme çizgisi (3.dp)
-                    if (task.lastPlaybackPositionMs > 3_000L) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .fillMaxWidth()
-                                .height(3.dp)
-                                .background(Color.Black.copy(alpha = 0.45f))
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxHeight()
-                                    .fillMaxWidth(0.42f)
-                                    .background(MaterialTheme.colorScheme.primary)
                             )
                         }
                     }
@@ -436,31 +440,47 @@ fun DownloadItemCard(
             Spacer(modifier = Modifier.height(12.dp))
 
             // Duruma Göre Alt Bölüm
-            when {
-                isActive -> {
-                    ActiveProgressSection(
-                        task = task,
-                        onPause = onPause?.let { cb -> { cb(task.id) } },
-                        onCancel = { onCancel(task.id) }
-                    )
-                }
+            val sectionKey = when {
+                isActive -> 0
+                isCompleted -> 1
+                else -> 2
+            }
+            AnimatedContent(
+                targetState = sectionKey,
+                transitionSpec = {
+                    fadeIn(tween(220)) togetherWith fadeOut(tween(160))
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateContentSize(),
+                label = "card_status_section"
+            ) { state ->
+                when (state) {
+                    0 -> {
+                        ActiveProgressSection(
+                            task = task,
+                            onPause = onPause?.let { cb -> { cb(task.id) } },
+                            onCancel = { onCancel(task.id) }
+                        )
+                    }
 
-                isCompleted -> {
-                    CompletedActionsSection(
-                        task = task,
-                        isPlayingInMiniPlayer = isPlayingInMiniPlayer,
-                        onPrimaryAction = { primaryAction?.invoke() },
-                        onOpenStudio = onOpenStudio?.let { cb -> { cb(task) } },
-                        onShare = { onShare(task) }
-                    )
-                }
+                    1 -> {
+                        CompletedActionsSection(
+                            task = task,
+                            isPlayingInMiniPlayer = isPlayingInMiniPlayer,
+                            onPrimaryAction = { primaryAction?.invoke() },
+                            onOpenStudio = onOpenStudio?.let { cb -> { cb(task) } },
+                            onShare = { onShare(task) }
+                        )
+                    }
 
-                else -> {
-                    FailedOrCancelledSection(
-                        task = task,
-                        onRetry = { onRetry(task.id) },
-                        onDelete = { onDelete(task.id) }
-                    )
+                    else -> {
+                        FailedOrCancelledSection(
+                            task = task,
+                            onRetry = { onRetry(task.id) },
+                            onDelete = { onDelete(task.id) }
+                        )
+                    }
                 }
             }
         }
@@ -474,6 +494,11 @@ private fun ActiveProgressSection(
     onCancel: () -> Unit
 ) {
     val progressFraction = (task.progress / 100f).coerceIn(0f, 1f)
+    val animatedProgress by animateFloatAsState(
+        targetValue = progressFraction,
+        animationSpec = tween(durationMillis = 300),
+        label = "download_item_progress"
+    )
     val percentInt = task.progress.toInt().coerceIn(0, 100)
 
     val statusText = remember(task.status, task.speedText, task.etaSeconds, percentInt) {
@@ -509,7 +534,7 @@ private fun ActiveProgressSection(
                 )
             } else {
                 LinearProgressIndicator(
-                    progress = { progressFraction },
+                    progress = { animatedProgress },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(4.dp)
@@ -576,7 +601,24 @@ private fun CompletedActionsSection(
         MediaCategory.IMAGE -> Icons.Rounded.Visibility
     }
 
-    val showStudioButton = onOpenStudio != null
+    val primaryContainerColor by animateColorAsState(
+        targetValue = if (isPlayingInMiniPlayer) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.primaryContainer
+        },
+        animationSpec = tween(durationMillis = 200),
+        label = "primary_action_bg"
+    )
+    val primaryContentColor by animateColorAsState(
+        targetValue = if (isPlayingInMiniPlayer) {
+            MaterialTheme.colorScheme.onPrimary
+        } else {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        },
+        animationSpec = tween(durationMillis = 200),
+        label = "primary_action_fg"
+    )
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -584,104 +626,58 @@ private fun CompletedActionsSection(
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         // Birincil Tonal Buton (İzle / Dinle / Görüntüle)
-        Surface(
+        FilledTonalButton(
             onClick = onPrimaryAction,
             modifier = Modifier
                 .weight(1f)
-                .height(38.dp),
-            shape = RoundedCornerShape(10.dp),
-            color = if (isPlayingInMiniPlayer) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.primaryContainer
-            }
+                .height(40.dp),
+            shape = RoundedCornerShape(12.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            colors = ButtonDefaults.filledTonalButtonColors(
+                containerColor = primaryContainerColor,
+                contentColor = primaryContentColor
+            )
         ) {
-            Row(
-                modifier = Modifier.fillMaxSize(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
+            Icon(
+                imageVector = primaryIcon,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = primaryLabel,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
+        }
+
+        // İkincil İkon Aksiyonu 1: Stüdyo
+        if (onOpenStudio != null) {
+            IconButton(
+                onClick = onOpenStudio,
+                modifier = Modifier.size(40.dp)
             ) {
                 Icon(
-                    imageVector = primaryIcon,
-                    contentDescription = null,
-                    tint = if (isPlayingInMiniPlayer) {
-                        MaterialTheme.colorScheme.onPrimary
-                    } else {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    },
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = primaryLabel,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (isPlayingInMiniPlayer) {
-                        MaterialTheme.colorScheme.onPrimary
-                    } else {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    },
-                    maxLines = 1
+                    imageVector = Icons.Rounded.AutoFixHigh,
+                    contentDescription = "Stüdyo",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
 
-        // İkincil Hedef 1: Stüdyo (Video / Ses)
-        if (showStudioButton) {
-            Surface(
-                onClick = { onOpenStudio?.invoke() },
-                modifier = Modifier.height(38.dp),
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoFixHigh,
-                        contentDescription = "Stüdyo",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = "Stüdyo",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1
-                    )
-                }
-            }
-        }
-
-        // İkincil Hedef 2: Paylaş
-        Surface(
+        // İkincil İkon Aksiyonu 2: Paylaş
+        IconButton(
             onClick = onShare,
-            modifier = Modifier.height(38.dp),
-            shape = RoundedCornerShape(10.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh
+            modifier = Modifier.size(40.dp)
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Share,
-                    contentDescription = "Paylaş",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = "Paylaş",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1
-                )
-            }
+            Icon(
+                imageVector = Icons.Rounded.Share,
+                contentDescription = "Paylaş",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }
@@ -757,7 +753,7 @@ private fun FailedOrCancelledSection(
         Surface(
             onClick = onRetry,
             modifier = Modifier.height(36.dp),
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(12.dp),
             color = if (isPaused) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
         ) {
             Row(

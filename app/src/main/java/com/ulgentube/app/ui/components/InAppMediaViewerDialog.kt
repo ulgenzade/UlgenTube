@@ -2938,8 +2938,8 @@ private fun QualitySelectorOverlay(
                             onClick = onRequestQualityChange,
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = ElectricPurple,
-                                contentColor = Color.White
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
                             ),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -2950,9 +2950,10 @@ private fun QualitySelectorOverlay(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Farklı Kalitede İndir (Kaynak Link)",
+                                text = "Farklı Kalitede İndir",
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
+                                softWrap = false,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -2974,7 +2975,7 @@ private fun QualitySelectorOverlay(
                                     OutlinedButton(
                                         onClick = { onQuickTranscodeQuality(targetHeight) },
                                         shape = RoundedCornerShape(12.dp),
-                                        border = BorderStroke(1.dp, ElectricPurple.copy(alpha = 0.70f))
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.70f))
                                     ) {
                                         Text(
                                             text = "${targetHeight}p'ye Dönüştür",

@@ -3,11 +3,14 @@ package com.ulgentube.app.ui.screens
 import android.content.ClipboardManager
 import android.content.Context
 import android.view.ViewTreeObserver
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -31,7 +34,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
@@ -48,6 +50,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -68,7 +71,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -91,11 +93,7 @@ import com.ulgentube.app.player.MiniPlayerState
 import com.ulgentube.app.ui.components.DownloadItemCard
 import com.ulgentube.app.ui.components.PlatformBadge
 import com.ulgentube.app.ui.theme.AmberWarning
-import com.ulgentube.app.ui.theme.CoralPink
-import com.ulgentube.app.ui.theme.ElectricPurple
 import com.ulgentube.app.ui.theme.EmeraldSuccess
-import com.ulgentube.app.ui.theme.UlgenCardHighlightGradient
-import com.ulgentube.app.ui.theme.UlgenPrimaryGradient
 import com.ulgentube.app.util.UrlSanitizer
 
 private val SUPPORTED_PLATFORMS = listOf(
@@ -281,24 +279,26 @@ fun HomeScreen(
 
         // Takip Edilen Kanallar Bölümü
         item(key = "followed_channels_section") {
-            FollowedChannelsCard(
-                channels = followedChannels,
-                isChecking = isCheckingChannels,
-                onAddClick = { showFollowChannelDialog = true },
-                onCheckNow = onCheckFollowedChannels,
-                onToggleAutoDownload = onToggleChannelAutoDownload,
-                onUnfollow = onUnfollowChannel,
-                onAnalyzeLatest = { channel ->
-                    val targetUrl = if (!channel.lastKnownVideoId.isNullOrBlank() &&
-                        channel.platform == PlatformType.YOUTUBE
-                    ) {
-                        "https://www.youtube.com/watch?v=${channel.lastKnownVideoId}"
-                    } else {
-                        channel.url
+            Box(modifier = Modifier.animateItem()) {
+                FollowedChannelsCard(
+                    channels = followedChannels,
+                    isChecking = isCheckingChannels,
+                    onAddClick = { showFollowChannelDialog = true },
+                    onCheckNow = onCheckFollowedChannels,
+                    onToggleAutoDownload = onToggleChannelAutoDownload,
+                    onUnfollow = onUnfollowChannel,
+                    onAnalyzeLatest = { channel ->
+                        val targetUrl = if (!channel.lastKnownVideoId.isNullOrBlank() &&
+                            channel.platform == PlatformType.YOUTUBE
+                        ) {
+                            "https://www.youtube.com/watch?v=${channel.lastKnownVideoId}"
+                        } else {
+                            channel.url
+                        }
+                        onAnalyzeUrl(targetUrl)
                     }
-                    onAnalyzeUrl(targetUrl)
-                }
-            )
+                )
+            }
         }
 
         // Nasıl Kullanılır İpucu Kartı
@@ -346,7 +346,8 @@ fun HomeScreen(
                     onPlayAudio = onPlayAudio,
                     onPreviewMedia = onPreviewMedia,
                     onToggleFavorite = onToggleFavorite,
-                    onToggleVault = onToggleVault
+                    onToggleVault = onToggleVault,
+                    modifier = Modifier.animateItem()
                 )
             }
         }
@@ -432,82 +433,90 @@ private fun EngineStatusChip(
     engineState: EngineInitState,
     onRetry: () -> Unit
 ) {
-    when (engineState) {
-        is EngineInitState.Ready -> {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = EmeraldSuccess.copy(alpha = 0.14f),
-                border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.35f))
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+    AnimatedContent(
+        targetState = engineState,
+        transitionSpec = {
+            fadeIn(tween(220)) togetherWith fadeOut(tween(150))
+        },
+        label = "engine_status_chip"
+    ) { state ->
+        when (state) {
+            is EngineInitState.Ready -> {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = EmeraldSuccess.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.35f))
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(EmeraldSuccess)
-                    )
-                    Text(
-                        text = if (engineState.aria2cReady) "Turbo Hazır" else "Motor Hazır",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = EmeraldSuccess
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(EmeraldSuccess)
+                        )
+                        Text(
+                            text = if (state.aria2cReady) "Hazır" else "Motor Hazır",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = EmeraldSuccess
+                        )
+                    }
                 }
             }
-        }
 
-        is EngineInitState.Initializing, EngineInitState.Idle -> {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = AmberWarning.copy(alpha = 0.14f),
-                border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.35f))
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+            is EngineInitState.Initializing, EngineInitState.Idle -> {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = AmberWarning.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.35f))
                 ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(12.dp),
-                        strokeWidth = 2.dp,
-                        color = AmberWarning
-                    )
-                    Text(
-                        text = "Hazırlanıyor",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = AmberWarning
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(12.dp),
+                            strokeWidth = 2.dp,
+                            color = AmberWarning
+                        )
+                        Text(
+                            text = "Hazırlanıyor",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AmberWarning
+                        )
+                    }
                 }
             }
-        }
 
-        is EngineInitState.Error -> {
-            Surface(
-                onClick = onRetry,
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.errorContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f))
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+            is EngineInitState.Error -> {
+                Surface(
+                    onClick = onRetry,
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f))
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = "Tekrar Başlat",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Tekrar Başlat",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                 }
             }
         }
@@ -595,7 +604,7 @@ private fun ClipboardDetectedCard(
                 )
             ) {
                 Text(
-                    text = "Tek Tıkla Analiz Et",
+                    text = "Analiz Et",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -615,7 +624,7 @@ private fun UrlInputHeroCard(
     onBatchDownload: (Boolean) -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
@@ -671,7 +680,7 @@ private fun UrlInputHeroCard(
                     }
                 },
                 maxLines = 3,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(12.dp),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                 keyboardActions = KeyboardActions(onGo = { onAnalyze() }),
                 colors = OutlinedTextFieldDefaults.colors(
@@ -689,9 +698,8 @@ private fun UrlInputHeroCard(
                 exit = fadeOut() + shrinkVertically()
             ) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh
                 ) {
                     Column(
                         modifier = Modifier
@@ -714,7 +722,7 @@ private fun UrlInputHeroCard(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(42.dp),
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = MaterialTheme.colorScheme.primary,
                                     contentColor = MaterialTheme.colorScheme.onPrimary
@@ -739,7 +747,7 @@ private fun UrlInputHeroCard(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(42.dp),
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline),
                                 contentPadding = PaddingValues(horizontal = 8.dp)
                             ) {
@@ -804,8 +812,7 @@ private fun FollowedChannelsCard(
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+        color = MaterialTheme.colorScheme.surfaceContainer
     ) {
         Column(
             modifier = Modifier
@@ -869,7 +876,7 @@ private fun FollowedChannelsCard(
 
                     Surface(
                         onClick = onAddClick,
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh
                     ) {
                         Row(
@@ -901,108 +908,107 @@ private fun FollowedChannelsCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    channels.forEach { channel ->
-                        Surface(
-                            shape = RoundedCornerShape(15.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                            modifier = Modifier.fillMaxWidth()
+                Column {
+                    channels.forEachIndexed { index, channel ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            PlatformBadge(platform = channel.platform)
-                                            Text(
-                                                text = channel.title,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        if (!channel.lastKnownVideoTitle.isNullOrBlank()) {
-                                            Spacer(modifier = Modifier.height(3.dp))
-                                            Text(
-                                                text = "Son: ${channel.lastKnownVideoTitle}",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-
-                                    IconButton(
-                                        onClick = { onUnfollow(channel.channelId) },
-                                        modifier = Modifier.size(32.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.DeleteOutline,
-                                            contentDescription = "Takipten Çık",
-                                            tint = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
+                                        PlatformBadge(platform = channel.platform)
                                         Text(
-                                            text = "Oto-İndir",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        Switch(
-                                            checked = channel.autoDownloadLatest,
-                                            onCheckedChange = { enabled ->
-                                                onToggleAutoDownload(channel.channelId, enabled)
-                                            }
+                                            text = channel.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
-
-                                    OutlinedButton(
-                                        onClick = { onAnalyzeLatest(channel) },
-                                        shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(1.dp, CoralPink.copy(alpha = 0.55f)),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.PlayCircleOutline,
-                                            contentDescription = null,
-                                            tint = CoralPink,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(modifier = Modifier.size(5.dp))
+                                    if (!channel.lastKnownVideoTitle.isNullOrBlank()) {
+                                        Spacer(modifier = Modifier.height(3.dp))
                                         Text(
-                                            text = "Son Videoyu Analiz Et",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold
+                                            text = "Son: ${channel.lastKnownVideoTitle}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
+
+                                IconButton(
+                                    onClick = { onUnfollow(channel.channelId) },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Takipten Çık",
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "Oto-İndir",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Switch(
+                                        checked = channel.autoDownloadLatest,
+                                        onCheckedChange = { enabled ->
+                                            onToggleAutoDownload(channel.channelId, enabled)
+                                        }
+                                    )
+                                }
+
+                                TextButton(
+                                    onClick = { onAnalyzeLatest(channel) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayCircleOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.size(5.dp))
+                                    Text(
+                                        text = "Son Videoyu Analiz Et",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                        if (index < channels.lastIndex) {
+                            HorizontalDivider(
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                            )
                         }
                     }
                 }
@@ -1025,7 +1031,7 @@ private fun FollowChannelDialog(
             Icon(
                 imageVector = Icons.Rounded.Subscriptions,
                 contentDescription = null,
-                tint = ElectricPurple,
+                tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(26.dp)
             )
         },
@@ -1078,9 +1084,12 @@ private fun FollowChannelDialog(
                 onClick = { if (input.isNotBlank()) onConfirm(input.trim(), autoDownload) },
                 enabled = input.isNotBlank(),
                 shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = ElectricPurple)
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                )
             ) {
-                Text("Takip Et", color = Color.White, fontWeight = FontWeight.Bold)
+                Text("Takip Et", fontWeight = FontWeight.SemiBold)
             }
         },
         dismissButton = {

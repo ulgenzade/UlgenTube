@@ -109,6 +109,8 @@ class CookieRepository(private val context: Context) {
 
             val targetDomains = listOf(
                 "https://www.instagram.com" to ".instagram.com",
+                "https://instagram.com" to ".instagram.com",
+                "https://m.instagram.com" to ".instagram.com",
                 "https://i.instagram.com" to ".instagram.com",
                 "https://www.youtube.com" to ".youtube.com",
                 "https://youtube.com" to ".youtube.com",

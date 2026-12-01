@@ -1,6 +1,14 @@
 package com.ulgentube.app.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -72,11 +80,6 @@ import com.ulgentube.app.domain.model.EqualizerPreset
 import com.ulgentube.app.engine.LrcLyricsFetcher
 import com.ulgentube.app.player.MiniAudioPlayerManager
 import com.ulgentube.app.player.MiniPlayerState
-import com.ulgentube.app.ui.theme.CoralPink
-import com.ulgentube.app.ui.theme.ElectricPurple
-import com.ulgentube.app.ui.theme.UlgenCardHighlightGradient
-import com.ulgentube.app.ui.theme.UlgenPrimaryGradient
-import com.ulgentube.app.ui.theme.UlgenSubtleGradient
 import com.ulgentube.app.util.FormatUtils
 
 /**
@@ -139,20 +142,56 @@ fun MiniPlayerBar(
 
             val hasQueueControls = state.queue.size > 1
 
+            val shuffleTint by animateColorAsState(
+                targetValue = if (state.shuffleEnabled) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                animationSpec = tween(durationMillis = 200),
+                label = "shuffle_tint"
+            )
+            val repeatTint by animateColorAsState(
+                targetValue = if (state.repeatMode != MiniAudioPlayerManager.REPEAT_MODE_OFF) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                animationSpec = tween(durationMillis = 200),
+                label = "repeat_tint"
+            )
+            val eqTint by animateColorAsState(
+                targetValue = if (state.equalizerPreset != EqualizerPreset.FLAT) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                animationSpec = tween(durationMillis = 200),
+                label = "eq_tint"
+            )
+            val lyricsTint by animateColorAsState(
+                targetValue = if (!(lyricsOverride ?: task.lyricsText).isNullOrBlank()) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                animationSpec = tween(durationMillis = 200),
+                label = "lyrics_tint"
+            )
+
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 6.dp),
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(1.dp, ElectricPurple.copy(alpha = 0.45f)),
-                tonalElevation = 4.dp
+                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                tonalElevation = 2.dp
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(UlgenCardHighlightGradient)
-                        .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 4.dp)
+                        .padding(start = 12.dp, end = 8.dp, top = 10.dp, bottom = 6.dp)
                 ) {
                     // Üst satır: Kapak + Başlık + Önceki / Oynat-Duraklat / Sonraki / Kapat
                     Row(
@@ -161,9 +200,9 @@ fun MiniPlayerBar(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(42.dp)
+                                .size(44.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(UlgenSubtleGradient),
+                                .background(MaterialTheme.colorScheme.surfaceContainerHighest),
                             contentAlignment = Alignment.Center
                         ) {
                             TaskThumbnailImage(
@@ -178,13 +217,13 @@ fun MiniPlayerBar(
                                         .padding(2.dp)
                                         .size(16.dp)
                                         .clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = 0.72f)),
+                                        .background(MaterialTheme.colorScheme.primaryContainer),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Headphones,
                                         contentDescription = "Arka plan ses",
-                                        tint = CoralPink,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                         modifier = Modifier.size(11.dp)
                                     )
                                 }
@@ -213,79 +252,81 @@ fun MiniPlayerBar(
 
                         Spacer(modifier = Modifier.width(4.dp))
 
-                        // Önceki Parça
-                        IconButton(
-                            onClick = onPlayPrevious,
-                            modifier = Modifier.size(32.dp)
+                        // Ana Oynatma Kontrolleri: Önceki / Oynat-Duraklat / Sonraki / Kapat
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.SkipPrevious,
-                                contentDescription = "Önceki Parça",
-                                tint = if (hasQueueControls || positionMs > 3_000L) {
-                                    MaterialTheme.colorScheme.onSurface
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                                },
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+                            IconButton(
+                                onClick = onPlayPrevious,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SkipPrevious,
+                                    contentDescription = "Önceki Parça",
+                                    tint = if (hasQueueControls || positionMs > 3_000L) {
+                                        MaterialTheme.colorScheme.onSurface
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                    },
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
 
-                        // Oynat / Duraklat
-                        IconButton(
-                            onClick = onTogglePlayPause,
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(UlgenPrimaryGradient)
-                        ) {
-                            Icon(
-                                imageVector = if (state.isPlaying) {
-                                    Icons.Rounded.Pause
-                                } else {
-                                    Icons.Rounded.PlayArrow
-                                },
-                                contentDescription = if (state.isPlaying) "Duraklat" else "Oynat",
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
+                            IconButton(
+                                onClick = onTogglePlayPause,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary)
+                            ) {
+                                Icon(
+                                    imageVector = if (state.isPlaying) {
+                                        Icons.Rounded.Pause
+                                    } else {
+                                        Icons.Rounded.PlayArrow
+                                    },
+                                    contentDescription = if (state.isPlaying) "Duraklat" else "Oynat",
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
 
-                        // Sonraki Parça
-                        IconButton(
-                            onClick = onPlayNext,
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.SkipNext,
-                                contentDescription = "Sonraki Parça",
-                                tint = if (hasQueueControls) {
-                                    MaterialTheme.colorScheme.onSurface
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                                },
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+                            IconButton(
+                                onClick = onPlayNext,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SkipNext,
+                                    contentDescription = "Sonraki Parça",
+                                    tint = if (hasQueueControls) {
+                                        MaterialTheme.colorScheme.onSurface
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                    },
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
 
-                        // Kapat
-                        IconButton(
-                            onClick = onStop,
-                            modifier = Modifier.size(30.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Çaları Kapat",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            IconButton(
+                                onClick = onStop,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Çaları Kapat",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
 
-                    // Kompakt yardımcı araç satırı: Kuyruk bilgisi + Shuffle, Repeat, Ekolayzer, Sözler
+                    // İkincil yardımcı araç satırı: Kuyruk bilgisi + Karıştır, Tekrarla, Ekolayzer, Sözler
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 2.dp),
+                            .padding(top = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -308,29 +349,25 @@ fun MiniPlayerBar(
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             // Karışık Çalma (Shuffle)
                             IconButton(
                                 onClick = onToggleShuffle,
-                                modifier = Modifier.size(30.dp)
+                                modifier = Modifier.size(36.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Shuffle,
                                     contentDescription = "Karışık Çal",
-                                    tint = if (state.shuffleEnabled) {
-                                        CoralPink
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.size(17.dp)
+                                    tint = shuffleTint,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
 
                             // Tekrar Modu (OFF / ALL / ONE)
                             IconButton(
                                 onClick = onCycleRepeatMode,
-                                modifier = Modifier.size(30.dp)
+                                modifier = Modifier.size(36.dp)
                             ) {
                                 Icon(
                                     imageVector = if (state.repeatMode == MiniAudioPlayerManager.REPEAT_MODE_ONE) {
@@ -343,46 +380,34 @@ fun MiniPlayerBar(
                                         MiniAudioPlayerManager.REPEAT_MODE_ALL -> "Tümünü Tekrarla"
                                         else -> "Tekrar Kapalı"
                                     },
-                                    tint = if (state.repeatMode != MiniAudioPlayerManager.REPEAT_MODE_OFF) {
-                                        CoralPink
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.size(17.dp)
+                                    tint = repeatTint,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
 
                             // 5-Bant Ekolayzer
                             IconButton(
                                 onClick = { showEqualizerDialog = true },
-                                modifier = Modifier.size(30.dp)
+                                modifier = Modifier.size(36.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.GraphicEq,
                                     contentDescription = "Ekolayzer",
-                                    tint = if (state.equalizerPreset != EqualizerPreset.FLAT) {
-                                        CoralPink
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.size(18.dp)
+                                    tint = eqTint,
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
 
                             // Şarkı Sözleri (LRC)
                             IconButton(
                                 onClick = { showLyricsDialog = true },
-                                modifier = Modifier.size(30.dp)
+                                modifier = Modifier.size(36.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Lyrics,
                                     contentDescription = "Şarkı Sözleri",
-                                    tint = if (!(lyricsOverride ?: task.lyricsText).isNullOrBlank()) {
-                                        ElectricPurple
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.size(18.dp)
+                                    tint = lyricsTint,
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
                         }
@@ -405,8 +430,8 @@ fun MiniPlayerBar(
                             .fillMaxWidth()
                             .height(24.dp),
                         colors = SliderDefaults.colors(
-                            thumbColor = CoralPink,
-                            activeTrackColor = ElectricPurple,
+                            thumbColor = MaterialTheme.colorScheme.primary,
+                            activeTrackColor = MaterialTheme.colorScheme.primary,
                             inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
                         )
                     )
@@ -416,6 +441,7 @@ fun MiniPlayerBar(
             if (showEqualizerDialog) {
                 EqualizerPresetDialog(
                     selectedPreset = state.equalizerPreset,
+                    isPlaying = state.isPlaying,
                     onSelectPreset = { preset ->
                         onSelectEqualizerPreset(preset)
                         showEqualizerDialog = false
@@ -445,14 +471,15 @@ fun MiniPlayerBar(
 @Composable
 private fun EqualizerPresetDialog(
     selectedPreset: EqualizerPreset,
+    isPlaying: Boolean,
     onSelectPreset: (EqualizerPreset) -> Unit,
     onDismiss: () -> Unit
 ) {
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            border = BorderStroke(1.dp, ElectricPurple.copy(alpha = 0.45f)),
+            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -471,7 +498,7 @@ private fun EqualizerPresetDialog(
                         Icon(
                             imageVector = Icons.Rounded.GraphicEq,
                             contentDescription = null,
-                            tint = CoralPink,
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(22.dp)
                         )
                         Text(
@@ -481,7 +508,7 @@ private fun EqualizerPresetDialog(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = "Kapat",
@@ -493,21 +520,31 @@ private fun EqualizerPresetDialog(
 
                 EqualizerPreset.entries.forEach { preset ->
                     val isSelected = preset == selectedPreset
-                    Surface(
-                        onClick = { onSelectPreset(preset) },
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (isSelected) {
-                            ElectricPurple.copy(alpha = 0.16f)
+                    val rowContainerColor by animateColorAsState(
+                        targetValue = if (isSelected) {
+                            MaterialTheme.colorScheme.primaryContainer
                         } else {
                             MaterialTheme.colorScheme.surfaceContainer
                         },
+                        animationSpec = tween(durationMillis = 200),
+                        label = "eq_row_bg"
+                    )
+                    val rowBorderColor by animateColorAsState(
+                        targetValue = if (isSelected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        },
+                        animationSpec = tween(durationMillis = 200),
+                        label = "eq_row_border"
+                    )
+                    Surface(
+                        onClick = { onSelectPreset(preset) },
+                        shape = RoundedCornerShape(12.dp),
+                        color = rowContainerColor,
                         border = BorderStroke(
-                            width = if (isSelected) 1.5.dp else 1.dp,
-                            color = if (isSelected) {
-                                ElectricPurple
-                            } else {
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                            }
+                            width = if (isSelected) 1.5.dp else 0.5.dp,
+                            color = rowBorderColor
                         ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -524,13 +561,18 @@ private fun EqualizerPresetDialog(
                             ) {
                                 EqualizerMiniBars(
                                     bandLevelsMb = preset.bandLevelsMb,
-                                    highlight = isSelected
+                                    highlight = isSelected,
+                                    isPlaying = isPlaying && isSelected
                                 )
                                 Text(
                                     text = preset.displayName,
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    }
                                 )
                             }
 
@@ -538,7 +580,7 @@ private fun EqualizerPresetDialog(
                                 Icon(
                                     imageVector = Icons.Rounded.Check,
                                     contentDescription = "Seçili",
-                                    tint = CoralPink,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -553,24 +595,59 @@ private fun EqualizerPresetDialog(
 @Composable
 private fun EqualizerMiniBars(
     bandLevelsMb: List<Short>,
-    highlight: Boolean
+    highlight: Boolean,
+    isPlaying: Boolean = false
 ) {
+    val barColor by animateColorAsState(
+        targetValue = if (highlight) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+        },
+        animationSpec = tween(durationMillis = 200),
+        label = "eq_bar_color"
+    )
+    val infiniteTransition = rememberInfiniteTransition(label = "eq_wave_transition")
+    val barFactors = List(5) { index ->
+        val animatedFactor by infiniteTransition.animateFloat(
+            initialValue = 0.25f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(
+                    durationMillis = 420 + (index % 3) * 110 + index * 40,
+                    easing = FastOutSlowInEasing
+                ),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "eq_bar_wave_$index"
+        )
+        animatedFactor
+    }
+
     Row(
         verticalAlignment = Alignment.Bottom,
         horizontalArrangement = Arrangement.spacedBy(3.dp),
         modifier = Modifier.height(22.dp)
     ) {
-        bandLevelsMb.take(5).forEach { level ->
+        bandLevelsMb.take(5).forEachIndexed { index, level ->
             // -500..500 mB aralığını 6dp..22dp yüksekliğe haritala
-            val normalized = ((level.toInt() + 500) / 1000f).coerceIn(0.15f, 1f)
+            val normalized = ((level.toInt() + 500) / 1000f).coerceIn(0.18f, 1f)
+            val targetFraction = if (isPlaying) {
+                (0.24f + normalized * barFactors[index] * 0.76f).coerceIn(0.2f, 1f)
+            } else {
+                (normalized * 0.36f).coerceIn(0.18f, 0.42f)
+            }
+            val barFraction by animateFloatAsState(
+                targetValue = targetFraction,
+                animationSpec = tween(durationMillis = if (isPlaying) 120 else 280),
+                label = "eq_bar_height_$index"
+            )
             Box(
                 modifier = Modifier
                     .width(4.dp)
-                    .height((22f * normalized).dp)
+                    .height((22f * barFraction).dp)
                     .clip(RoundedCornerShape(2.dp))
-                    .background(
-                        if (highlight) CoralPink else ElectricPurple.copy(alpha = 0.65f)
-                    )
+                    .background(barColor)
             )
         }
     }
@@ -616,9 +693,9 @@ private fun LyricsViewerDialog(
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            border = BorderStroke(1.dp, ElectricPurple.copy(alpha = 0.45f)),
+            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 260.dp, max = 520.dp)
@@ -636,7 +713,7 @@ private fun LyricsViewerDialog(
                     Icon(
                         imageVector = Icons.Rounded.Lyrics,
                         contentDescription = null,
-                        tint = CoralPink,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(22.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -659,19 +736,19 @@ private fun LyricsViewerDialog(
                     IconButton(
                         onClick = onFetchLyrics,
                         enabled = !isFetchingLyrics,
-                        modifier = Modifier.size(34.dp)
+                        modifier = Modifier.size(36.dp)
                     ) {
                         if (isFetchingLyrics) {
                             CircularProgressIndicator(
                                 strokeWidth = 2.dp,
-                                color = CoralPink,
+                                color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(18.dp)
                             )
                         } else {
                             Icon(
                                 imageVector = Icons.Rounded.Refresh,
                                 contentDescription = "Söz Ara / Yenile",
-                                tint = ElectricPurple,
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -679,7 +756,7 @@ private fun LyricsViewerDialog(
 
                     IconButton(
                         onClick = onDismiss,
-                        modifier = Modifier.size(34.dp)
+                        modifier = Modifier.size(36.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
@@ -709,7 +786,7 @@ private fun LyricsViewerDialog(
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 CircularProgressIndicator(
-                                    color = CoralPink,
+                                    color = MaterialTheme.colorScheme.primary,
                                     strokeWidth = 3.dp,
                                     modifier = Modifier.size(32.dp)
                                 )
@@ -729,6 +806,24 @@ private fun LyricsViewerDialog(
                             ) {
                                 itemsIndexed(lrcLines) { index, line ->
                                     val isActive = index == activeLineIndex
+                                    val lineTextColor by animateColorAsState(
+                                        targetValue = if (isActive) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                                        },
+                                        animationSpec = tween(durationMillis = 220),
+                                        label = "lrc_line_text_color"
+                                    )
+                                    val lineBgColor by animateColorAsState(
+                                        targetValue = if (isActive) {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        } else {
+                                            Color.Transparent
+                                        },
+                                        animationSpec = tween(durationMillis = 220),
+                                        label = "lrc_line_bg_color"
+                                    )
                                     Text(
                                         text = line.text,
                                         style = if (isActive) {
@@ -737,22 +832,12 @@ private fun LyricsViewerDialog(
                                             MaterialTheme.typography.bodyMedium
                                         },
                                         fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (isActive) {
-                                            CoralPink
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
-                                        },
+                                        color = lineTextColor,
                                         textAlign = TextAlign.Center,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(10.dp))
-                                            .background(
-                                                if (isActive) {
-                                                    ElectricPurple.copy(alpha = 0.14f)
-                                                } else {
-                                                    Color.Transparent
-                                                }
-                                            )
+                                            .background(lineBgColor)
                                             .clickable { onSeekTo(line.timeMs) }
                                             .padding(horizontal = 10.dp, vertical = 6.dp)
                                     )
@@ -792,9 +877,12 @@ private fun LyricsViewerDialog(
                                     onClick = onFetchLyrics,
                                     enabled = !isFetchingLyrics,
                                     shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = ElectricPurple)
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary
+                                    )
                                 ) {
-                                    Text("Söz Ara", color = Color.White)
+                                    Text("Söz Ara")
                                 }
                             }
                         }

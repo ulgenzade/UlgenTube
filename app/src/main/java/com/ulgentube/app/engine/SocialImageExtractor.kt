@@ -1314,29 +1314,36 @@ class SocialImageExtractor(
             return candidate
         }
 
-        // Katman 1: Canlı doğrulamalı Instagram embed proxy motoru (vxinstagram / eeinstagram)
+        // Katman 0: Kayıtlı oturum/çerez varsa resmi Instagram Media Info / GraphQL API (en eksiksiz carousel + özel/kısıtlı gönderi)
         acceptOrDeferCropped(
-            runCatching { extractInstagramViaEmbedProxy(resolvedUrl, shortcode) }.getOrNull()
+            runCatching { extractInstagramAuthenticated(resolvedUrl, shortcode) }.getOrNull()
         )?.let { return it }
 
-        // Katman 2: Çerezsiz bot User-Agent HTML çıkarımı (facebookexternalhit / WhatsApp)
-        acceptOrDeferCropped(
-            runCatching { extractInstagramViaBotHtml(resolvedUrl, shortcode) }.getOrNull()
-        )?.let { return it }
-
-        // Katman 3: Instagram Misafir GraphQL API + Resmi Embed sayfası yedeği (orijinal dikdörtgen display_url!)
+        // Katman 1: Instagram Misafir GraphQL API (edge_sidecar_to_children ile çoklu carousel + orijinal dikdörtgen display_url)
         acceptOrDeferCropped(
             runCatching { extractInstagramGraphQl(resolvedUrl, shortcode) }.getOrNull()
         )?.let { return it }
 
+        // Katman 2: Resmi Embed sayfası (gql_data ile çoklu carousel)
         val embedUrl = "https://www.instagram.com/p/$shortcode/embed/captioned/"
         val html = runCatching { executeGet(embedUrl, DESKTOP_USER_AGENT) }.getOrNull()
             ?: runCatching { executeGet("https://www.instagram.com/p/$shortcode/embed/", DESKTOP_USER_AGENT) }.getOrNull()
 
         if (!html.isNullOrBlank()) {
-            val fromEmbed = runCatching { parseInstagramEmbedHtml(resolvedUrl, embedUrl, html) }.getOrNull()
-            if (fromEmbed != null) return fromEmbed
+            acceptOrDeferCropped(
+                runCatching { parseInstagramEmbedHtml(resolvedUrl, embedUrl, html) }.getOrNull()
+            )?.let { return it }
         }
+
+        // Katman 3: Canlı doğrulamalı Instagram embed proxy motoru (vxinstagram / eeinstagram)
+        acceptOrDeferCropped(
+            runCatching { extractInstagramViaEmbedProxy(resolvedUrl, shortcode) }.getOrNull()
+        )?.let { return it }
+
+        // Katman 4: Çerezsiz bot User-Agent HTML çıkarımı (yalnızca tekil önizleme/Reels için son HTML denemesi)
+        acceptOrDeferCropped(
+            runCatching { extractInstagramViaBotHtml(resolvedUrl, shortcode) }.getOrNull()
+        )?.let { return it }
 
         if (croppedFallback != null) return croppedFallback!!
 
@@ -1710,18 +1717,26 @@ class SocialImageExtractor(
         }
 
         // Canlı WebView CookieManager çerezlerini de birleştir (güncel sessionid/csrftoken öncelikli)
+        val webViewCookieDomains = listOf(
+            "https://www.instagram.com",
+            "https://instagram.com",
+            "https://i.instagram.com"
+        )
         runCatching {
-            val rawWebViewCookies = android.webkit.CookieManager.getInstance()
-                ?.getCookie("https://www.instagram.com")
-                ?.takeIf { it.isNotBlank() }
-            rawWebViewCookies?.split(';')?.forEach { part ->
-                val trimmed = part.trim()
-                val eq = trimmed.indexOf('=')
-                if (eq > 0) {
-                    val name = trimmed.substring(0, eq).trim()
-                    val value = trimmed.substring(eq + 1).trim()
-                    if (name.isNotBlank() && value.isNotBlank()) {
-                        merged[name] = value
+            val cookieManager = android.webkit.CookieManager.getInstance()
+            for (domainUrl in webViewCookieDomains) {
+                val rawWebViewCookies = cookieManager
+                    ?.getCookie(domainUrl)
+                    ?.takeIf { it.isNotBlank() }
+                rawWebViewCookies?.split(';')?.forEach { part ->
+                    val trimmed = part.trim()
+                    val eq = trimmed.indexOf('=')
+                    if (eq > 0) {
+                        val name = trimmed.substring(0, eq).trim()
+                        val value = trimmed.substring(eq + 1).trim()
+                        if (name.isNotBlank() && value.isNotBlank()) {
+                            merged[name] = value
+                        }
                     }
                 }
             }
@@ -1780,111 +1795,198 @@ class SocialImageExtractor(
         return null
     }
 
-    private fun executeInstagramGraphQlPost(
-        originalUrl: String,
-        shortcode: String,
-        docId: String
-    ): ExtractedMedia? {
-        val variablesJson = """{"shortcode":"$shortcode","child_comment_count":3,"fetch_comment_count":40,"parent_comment_count":24,"has_threaded_comments":true}"""
-        val formBody = okhttp3.FormBody.Builder()
-            .add("av", "0")
-            .add("__d", "www")
-            .add("__user", "0")
-            .add("__a", "1")
-            .add("__req", "1")
-            .add("dpr", "1")
-            .add("__ccg", "EXCELLENT")
-            .add("lsd", "AVqbxe3J_YA")
-            .add("fb_api_caller_class", "RelayModern")
-            .add("fb_api_req_friendly_name", "PolarisPostActionLoadPostQueryQuery")
-            .add("variables", variablesJson)
-            .add("server_timestamps", "true")
-            .add("doc_id", docId)
-            .build()
+    /**
+     * Kayıtlı Instagram oturum çerezleri (`sessionid` / `csrftoken`) mevcutken gönderiyi
+     * resmi `/api/v1/media/{mediaId}/info/`, `?__a=1&__d=dis` ve çerezli GraphQL katmanlarıyla
+     * çözer; özel, AI/yaş kısıtlı veya çoklu carousel gönderilerde tüm slaytları eksiksiz döndürür.
+     */
+    private fun extractInstagramAuthenticated(originalUrl: String, shortcode: String): ExtractedMedia? {
+        val cookieHeader = readInstagramCookieHeader() ?: return null
+        if (!cookieHeader.contains("sessionid=", ignoreCase = true)) return null
 
-        val request = Request.Builder()
-            .url("https://www.instagram.com/graphql/query")
-            .post(formBody)
-            .header("User-Agent", DESKTOP_USER_AGENT)
-            .header("Accept", "*/*")
-            .header("X-IG-App-ID", "936619743392459")
-            .header("X-FB-LSD", "AVqbxe3J_YA")
-            .header("X-ASBD-ID", "129477")
-            .header("X-Requested-With", "XMLHttpRequest")
-            .header("Sec-Fetch-Site", "same-origin")
-            .header("Origin", "https://www.instagram.com")
-            .header("Referer", "https://www.instagram.com/p/$shortcode/")
-            .build()
-
-        val rawJson = okHttpClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return null
-            val body = response.body ?: return null
-            if (body.contentLength() > MAX_TEXT_RESPONSE_BYTES) return null
-            readLimitedUtf8(body)
-        }.removePrefix("for (;;);").trim()
-
-        val data = JSONObject(rawJson).optJSONObject("data") ?: return null
-        val media = data.optJSONObject("xdt_shortcode_media")
-            ?: data.optJSONObject("shortcode_media")
-            ?: return null
-
-        val author = media.optJSONObject("owner")?.optString("username")?.takeIf { it.isNotBlank() }
-        val caption = media.optJSONObject("edge_media_to_caption")
-            ?.optJSONArray("edges")
-            ?.optJSONObject(0)
-            ?.optJSONObject("node")
-            ?.optString("text")
+        val csrfToken = cookieHeader
+            .split(';')
+            .map { it.trim() }
+            .firstOrNull { it.startsWith("csrftoken=", ignoreCase = true) }
+            ?.substringAfter('=')
             ?.trim()
             ?.takeIf { it.isNotBlank() }
-        val title = caption?.take(80) ?: author?.let { "@$it Instagram Gönderisi" } ?: "Instagram Gönderisi"
-        val durationSeconds = media.optDouble("video_duration", 0.0).toLong().takeIf { it > 0L }
+
+        val apiHeaders = buildMap<String, String> {
+            put("X-IG-App-ID", "936619743392459")
+            put("X-Requested-With", "XMLHttpRequest")
+            put("Accept", "*/*")
+            put("Origin", "https://www.instagram.com")
+            put("Referer", "https://www.instagram.com/p/$shortcode/")
+            put("Cookie", cookieHeader)
+            if (!csrfToken.isNullOrBlank()) {
+                put("X-CSRFToken", csrfToken)
+            }
+        }
+
+        // Alt katman A: Resmi Media Info API (/api/v1/media/{mediaId}/info/)
+        val mediaId = instagramShortcodeToMediaId(shortcode)
+        if (!mediaId.isNullOrBlank()) {
+            val infoEndpoints = listOf(
+                "https://www.instagram.com/api/v1/media/$mediaId/info/",
+                "https://i.instagram.com/api/v1/media/$mediaId/info/"
+            )
+            for (endpoint in infoEndpoints) {
+                val rawJson = runCatching {
+                    executeGetWithHeaders(endpoint, DESKTOP_USER_AGENT, apiHeaders)
+                }.getOrNull() ?: continue
+                val parsed = runCatching {
+                    val item = JSONObject(rawJson).optJSONArray("items")?.optJSONObject(0)
+                    item?.let { parseInstagramApiItem(originalUrl, it) }
+                }.getOrNull()
+                if (parsed != null) return parsed
+            }
+        }
+
+        // Alt katman B: ?__a=1&__d=dis + Çerezli GraphQL
+        val a1Endpoints = listOf(
+            "https://www.instagram.com/p/$shortcode/?__a=1&__d=dis",
+            "https://www.instagram.com/reel/$shortcode/?__a=1&__d=dis"
+        )
+        for (endpoint in a1Endpoints) {
+            val rawJson = runCatching {
+                executeGetWithHeaders(endpoint, DESKTOP_USER_AGENT, apiHeaders)
+            }.getOrNull()?.removePrefix("for (;;);")?.trim() ?: continue
+            val parsedItem = runCatching {
+                val root = JSONObject(rawJson)
+                val item = root.optJSONArray("items")?.optJSONObject(0)
+                if (item != null) {
+                    parseInstagramApiItem(originalUrl, item)
+                } else {
+                    val scMedia = root.optJSONObject("graphql")?.optJSONObject("shortcode_media")
+                        ?: root.optJSONObject("data")?.optJSONObject("xdt_shortcode_media")
+                    scMedia?.let { parseInstagramShortcodeMediaObject(originalUrl, it) }
+                }
+            }.getOrNull()
+            if (parsedItem != null) return parsedItem
+        }
+
+        val docIds = listOf("10015901848480474", "8845758582119845")
+        for (docId in docIds) {
+            val result = runCatching {
+                executeInstagramGraphQlPost(
+                    originalUrl = originalUrl,
+                    shortcode = shortcode,
+                    docId = docId,
+                    cookieHeader = cookieHeader,
+                    csrfToken = csrfToken
+                )
+            }.getOrNull()
+            if (result != null) return result
+        }
+
+        return null
+    }
+
+    private fun parseInstagramApiItem(originalUrl: String, item: JSONObject): ExtractedMedia? {
+        val userObj = item.optJSONObject("user")
+        val username = userObj?.optString("username")?.takeIf { it.isNotBlank() }
+        val author = username?.let { "@$it" }
+        val caption = item.optJSONObject("caption")?.optString("text")?.trim()?.takeIf { it.isNotBlank() }
+        val title = caption?.take(80) ?: author?.let { "$it Instagram Gönderisi" } ?: "Instagram Gönderisi"
+        val durationSeconds = item.optDouble("video_duration", 0.0).toLong().takeIf { it > 0L }
 
         val images = mutableListOf<ImageItem>()
         val videos = mutableListOf<MediaFormatOption>()
         val seenImages = linkedSetOf<String>()
         val seenVideos = linkedSetOf<String>()
+        var firstThumbUrl: String? = null
 
-        fun collectNode(node: JSONObject, idxLabel: String) {
-            val dims = node.optJSONObject("dimensions")
-            val w = dims?.optInt("width", 0)?.takeIf { it > 0 }
-            val h = dims?.optInt("height", 0)?.takeIf { it > 0 }
-            val effectiveH = if (w != null && h != null) minOf(w, h) else (h ?: 1080)
+        fun pickBestCandidate(candidates: JSONArray?): Triple<String, Int?, Int?>? {
+            if (candidates == null || candidates.length() == 0) return null
+            var bestUncropped: Triple<String, Int?, Int?>? = null
+            var bestUncroppedArea = -1L
+            var bestAny: Triple<String, Int?, Int?>? = null
+            var bestAnyArea = -1L
+            for (i in 0 until candidates.length()) {
+                val cand = candidates.optJSONObject(i) ?: continue
+                val u = cand.optString("url").takeIf { it.startsWith("http") } ?: continue
+                val w = cand.optInt("width", 0).takeIf { it > 0 }
+                val h = cand.optInt("height", 0).takeIf { it > 0 }
+                val area = (w ?: 0).toLong() * (h ?: 0).toLong()
+                if (area > bestAnyArea) {
+                    bestAnyArea = area
+                    bestAny = Triple(u, w, h)
+                }
+                if (!isCroppedInstagramImageUrl(u) && area >= bestUncroppedArea) {
+                    bestUncroppedArea = area
+                    bestUncropped = Triple(u, w, h)
+                }
+            }
+            return bestUncropped ?: bestAny
+        }
 
-            if (node.optBoolean("is_video", false)) {
-                val videoUrl = node.optString("video_url").takeIf { it.startsWith("http") }
-                if (videoUrl != null && seenVideos.add(videoUrl)) {
+        fun collectMediaObj(mediaObj: JSONObject, slideIndex: Int?, isCarousel: Boolean) {
+            val videoVersions = mediaObj.optJSONArray("video_versions")
+            val candidates = mediaObj.optJSONObject("image_versions2")?.optJSONArray("candidates")
+            val bestImg = pickBestCandidate(candidates)
+            if (firstThumbUrl == null && bestImg != null) {
+                firstThumbUrl = bestImg.first
+            }
+
+            if (videoVersions != null && videoVersions.length() > 0) {
+                var bestUrl: String? = null
+                var bestArea = -1L
+                var bestHeight = 0
+                for (i in 0 until videoVersions.length()) {
+                    val v = videoVersions.optJSONObject(i) ?: continue
+                    val u = v.optString("url").takeIf { it.startsWith("http") } ?: continue
+                    val w = v.optInt("width", 0)
+                    val h = v.optInt("height", 0)
+                    val area = w.toLong() * h.toLong()
+                    if (area >= bestArea) {
+                        bestArea = area
+                        bestUrl = u
+                        bestHeight = if (w > 0 && h > 0) minOf(w, h) else h
+                    }
+                }
+                if (bestUrl != null && seenVideos.add(bestUrl)) {
+                    val effH = if (bestHeight > 0) bestHeight else 1080
+                    val label = if (isCarousel && slideIndex != null) {
+                        "Slayt ${slideIndex + 1} • ${effH}p Video"
+                    } else {
+                        "${effH}p Instagram Video"
+                    }
                     videos += MediaFormatOption(
-                        id = "ig_gql_video_${videos.size + 1}",
-                        label = "${effectiveH}p Instagram Video",
+                        id = "ig_api_video_${videos.size + 1}",
+                        label = label,
                         sublabel = "Instagram Doğrudan",
                         category = MediaCategory.VIDEO,
                         extension = "mp4",
-                        resolutionHeight = effectiveH,
-                        directUrl = videoUrl
+                        resolutionHeight = effH,
+                        directUrl = bestUrl
                     )
                 }
+                return
             }
-            val displayUrl = node.optString("display_url").takeIf { it.startsWith("http") }
-            if (displayUrl != null && seenImages.add(displayUrl)) {
+
+            if (bestImg != null && seenImages.add(bestImg.first)) {
+                val (imgUrl, w, h) = bestImg
+                val baseLabel = if (isCarousel && slideIndex != null) "Fotoğraf ${slideIndex + 1}" else "Orijinal Fotoğraf"
                 images += ImageItem(
-                    id = "ig_gql_img_${images.size + 1}",
-                    url = displayUrl,
-                    label = "$idxLabel${resolutionSuffix(w, h)}",
-                    extension = UrlSanitizer.guessImageExtension(displayUrl),
+                    id = "ig_api_img_${images.size + 1}",
+                    url = imgUrl,
+                    label = "$baseLabel${resolutionSuffix(w, h)}",
+                    extension = UrlSanitizer.guessImageExtension(imgUrl),
                     width = w,
                     height = h
                 )
             }
         }
 
-        val sidecarEdges = media.optJSONObject("edge_sidecar_to_children")?.optJSONArray("edges")
-        if (sidecarEdges != null && sidecarEdges.length() > 0) {
-            for (i in 0 until sidecarEdges.length()) {
-                val node = sidecarEdges.optJSONObject(i)?.optJSONObject("node") ?: continue
-                collectNode(node, "Fotoğraf ${i + 1}")
+        val carousel = item.optJSONArray("carousel_media")
+        if (carousel != null && carousel.length() > 0) {
+            for (i in 0 until carousel.length()) {
+                val slide = carousel.optJSONObject(i) ?: continue
+                collectMediaObj(slide, slideIndex = i, isCarousel = true)
             }
         } else {
-            collectNode(media, "Orijinal Fotoğraf")
+            collectMediaObj(item, slideIndex = null, isCarousel = false)
         }
 
         if (videos.isEmpty() && images.isEmpty()) return null
@@ -1905,7 +2007,165 @@ class SocialImageExtractor(
             title = title,
             author = author,
             durationSeconds = durationSeconds,
-            thumbnailUrl = images.firstOrNull()?.url,
+            thumbnailUrl = firstThumbUrl ?: images.firstOrNull()?.url,
+            platform = PlatformType.INSTAGRAM,
+            videoFormats = finalVideos,
+            audioFormats = audioOptions,
+            imageItems = images
+        )
+    }
+
+    private fun executeInstagramGraphQlPost(
+        originalUrl: String,
+        shortcode: String,
+        docId: String,
+        cookieHeader: String? = null,
+        csrfToken: String? = null
+    ): ExtractedMedia? {
+        val variablesJson = """{"shortcode":"$shortcode","child_comment_count":3,"fetch_comment_count":40,"parent_comment_count":24,"has_threaded_comments":true}"""
+        val formBody = okhttp3.FormBody.Builder()
+            .add("av", "0")
+            .add("__d", "www")
+            .add("__user", "0")
+            .add("__a", "1")
+            .add("__req", "1")
+            .add("dpr", "1")
+            .add("__ccg", "EXCELLENT")
+            .add("lsd", "AVqbxe3J_YA")
+            .add("fb_api_caller_class", "RelayModern")
+            .add("fb_api_req_friendly_name", "PolarisPostActionLoadPostQueryQuery")
+            .add("variables", variablesJson)
+            .add("server_timestamps", "true")
+            .add("doc_id", docId)
+            .build()
+
+        val reqBuilder = Request.Builder()
+            .url("https://www.instagram.com/graphql/query")
+            .post(formBody)
+            .header("User-Agent", DESKTOP_USER_AGENT)
+            .header("Accept", "*/*")
+            .header("X-IG-App-ID", "936619743392459")
+            .header("X-FB-LSD", "AVqbxe3J_YA")
+            .header("X-ASBD-ID", "129477")
+            .header("X-Requested-With", "XMLHttpRequest")
+            .header("Sec-Fetch-Site", "same-origin")
+            .header("Origin", "https://www.instagram.com")
+            .header("Referer", "https://www.instagram.com/p/$shortcode/")
+        if (!cookieHeader.isNullOrBlank()) {
+            reqBuilder.header("Cookie", cookieHeader)
+        }
+        if (!csrfToken.isNullOrBlank()) {
+            reqBuilder.header("X-CSRFToken", csrfToken)
+        }
+        val request = reqBuilder.build()
+
+        val rawJson = okHttpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return null
+            val body = response.body ?: return null
+            if (body.contentLength() > MAX_TEXT_RESPONSE_BYTES) return null
+            readLimitedUtf8(body)
+        }.removePrefix("for (;;);").trim()
+
+        val data = JSONObject(rawJson).optJSONObject("data") ?: return null
+        val media = data.optJSONObject("xdt_shortcode_media")
+            ?: data.optJSONObject("shortcode_media")
+            ?: return null
+
+        return parseInstagramShortcodeMediaObject(originalUrl, media)
+    }
+
+    private fun parseInstagramShortcodeMediaObject(
+        originalUrl: String,
+        media: JSONObject
+    ): ExtractedMedia? {
+        val author = media.optJSONObject("owner")?.optString("username")?.takeIf { it.isNotBlank() }
+        val caption = media.optJSONObject("edge_media_to_caption")
+            ?.optJSONArray("edges")
+            ?.optJSONObject(0)
+            ?.optJSONObject("node")
+            ?.optString("text")
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+        val title = caption?.take(80) ?: author?.let { "@$it Instagram Gönderisi" } ?: "Instagram Gönderisi"
+        val durationSeconds = media.optDouble("video_duration", 0.0).toLong().takeIf { it > 0L }
+
+        val images = mutableListOf<ImageItem>()
+        val videos = mutableListOf<MediaFormatOption>()
+        val seenImages = linkedSetOf<String>()
+        val seenVideos = linkedSetOf<String>()
+        var firstThumbUrl: String? = null
+
+        fun collectNode(node: JSONObject, idxLabel: String, slideIndex: Int?, isCarousel: Boolean) {
+            val dims = node.optJSONObject("dimensions")
+            val w = dims?.optInt("width", 0)?.takeIf { it > 0 }
+            val h = dims?.optInt("height", 0)?.takeIf { it > 0 }
+            val effectiveH = if (w != null && h != null) minOf(w, h) else (h ?: 1080)
+            val displayUrl = node.optString("display_url").takeIf { it.startsWith("http") }
+            if (firstThumbUrl == null && displayUrl != null) {
+                firstThumbUrl = displayUrl
+            }
+
+            if (node.optBoolean("is_video", false)) {
+                val videoUrl = node.optString("video_url").takeIf { it.startsWith("http") }
+                if (videoUrl != null && seenVideos.add(videoUrl)) {
+                    val label = if (isCarousel && slideIndex != null) {
+                        "Slayt ${slideIndex + 1} • ${effectiveH}p Video"
+                    } else {
+                        "${effectiveH}p Instagram Video"
+                    }
+                    videos += MediaFormatOption(
+                        id = "ig_gql_video_${videos.size + 1}",
+                        label = label,
+                        sublabel = "Instagram Doğrudan",
+                        category = MediaCategory.VIDEO,
+                        extension = "mp4",
+                        resolutionHeight = effectiveH,
+                        directUrl = videoUrl
+                    )
+                    return
+                }
+            }
+            if (displayUrl != null && seenImages.add(displayUrl)) {
+                images += ImageItem(
+                    id = "ig_gql_img_${images.size + 1}",
+                    url = displayUrl,
+                    label = "$idxLabel${resolutionSuffix(w, h)}",
+                    extension = UrlSanitizer.guessImageExtension(displayUrl),
+                    width = w,
+                    height = h
+                )
+            }
+        }
+
+        val sidecarEdges = media.optJSONObject("edge_sidecar_to_children")?.optJSONArray("edges")
+        if (sidecarEdges != null && sidecarEdges.length() > 0) {
+            for (i in 0 until sidecarEdges.length()) {
+                val node = sidecarEdges.optJSONObject(i)?.optJSONObject("node") ?: continue
+                collectNode(node, "Fotoğraf ${i + 1}", slideIndex = i, isCarousel = true)
+            }
+        } else {
+            collectNode(media, "Orijinal Fotoğraf", slideIndex = null, isCarousel = false)
+        }
+
+        if (videos.isEmpty() && images.isEmpty()) return null
+
+        val finalVideos = appendDownscaleIfSingleResolution(videos)
+        val audioOptions = if (finalVideos.isNotEmpty()) {
+            YtDlpEngine.buildDefaultAudioFormats(
+                formats = emptyList(),
+                durationSeconds = durationSeconds,
+                directSourceUrl = finalVideos.first().directUrl
+            )
+        } else {
+            emptyList()
+        }
+
+        return ExtractedMedia(
+            originalUrl = originalUrl,
+            title = title,
+            author = author,
+            durationSeconds = durationSeconds,
+            thumbnailUrl = firstThumbUrl ?: images.firstOrNull()?.url,
             platform = PlatformType.INSTAGRAM,
             videoFormats = finalVideos,
             audioFormats = audioOptions,
@@ -2118,7 +2378,7 @@ class SocialImageExtractor(
                             ?.let(::appendResolved)
                     }
                 } else {
-                    for (idx in 0..5) {
+                    for (idx in 0..19) {
                         val offloadUrl = "https://www.vxinstagram.com/offload/$shortcode/$idx"
                         val resolved = resolveOffloadMedia(offloadUrl) ?: break
                         if (idx > 0 && canonicalMediaKey(resolved.url) in seenMediaKeys) break
@@ -2382,11 +2642,13 @@ class SocialImageExtractor(
         val videos = mutableListOf<MediaFormatOption>()
         val seenImageUrls = linkedSetOf<String>()
         val seenVideoUrls = linkedSetOf<String>()
+        var firstThumbUrl: String? = null
 
         fun addImage(rawUrl: String?, label: String, width: Int? = null, height: Int? = null) {
             val cleaned = rawUrl?.replace("\\u0026", "&")?.replace("\\/", "/")?.trim()
                 ?.takeIf { it.startsWith("http://") || it.startsWith("https://") } ?: return
             if (cleaned.contains("s150x150") || cleaned.contains("profile_pic")) return
+            if (firstThumbUrl == null) firstThumbUrl = cleaned
             if (seenImageUrls.add(cleaned)) {
                 images += ImageItem(
                     id = "ig_img_${images.size + 1}",
@@ -2399,18 +2661,25 @@ class SocialImageExtractor(
             }
         }
 
-        fun addVideo(rawUrl: String?, height: Int = 0) {
+        fun addVideo(rawUrl: String?, height: Int = 0, slideIndex: Int? = null, isCarousel: Boolean = false) {
             val cleaned = rawUrl?.replace("\\u0026", "&")?.replace("\\/", "/")?.trim()
                 ?.takeIf { it.startsWith("http://") || it.startsWith("https://") } ?: return
             if (seenVideoUrls.add(cleaned)) {
-                val label = if (height > 0) "${height}p Instagram Video" else "Instagram Video (HD)"
+                val effH = if (height > 0) height else 1080
+                val label = if (isCarousel && slideIndex != null) {
+                    "Slayt ${slideIndex + 1} • ${effH}p Video"
+                } else if (height > 0) {
+                    "${height}p Instagram Video"
+                } else {
+                    "Instagram Video (HD)"
+                }
                 videos += MediaFormatOption(
                     id = "ig_video_${videos.size + 1}",
                     label = label,
                     sublabel = "MP4 • Instagram Doğrudan",
                     category = MediaCategory.VIDEO,
                     extension = "mp4",
-                    resolutionHeight = if (height > 0) height else 1080,
+                    resolutionHeight = effH,
                     directUrl = cleaned
                 )
             }
@@ -2431,19 +2700,29 @@ class SocialImageExtractor(
                         val dims = node.optJSONObject("dimensions")
                         val w = dims?.optInt("width", 0)?.takeIf { it > 0 }
                         val h = dims?.optInt("height", 0)?.takeIf { it > 0 }
-                        if (node.optBoolean("is_video", false)) {
-                            addVideo(node.optString("video_url"), minOf(w ?: 0, h ?: 0))
+                        val displayUrl = node.optString("display_url").replace("\\u0026", "&").replace("\\/", "/").trim()
+                        if (firstThumbUrl == null && displayUrl.startsWith("http")) {
+                            firstThumbUrl = displayUrl
                         }
-                        addImage(node.optString("display_url"), "Fotoğraf ${i + 1}", w, h)
+                        if (node.optBoolean("is_video", false)) {
+                            addVideo(node.optString("video_url"), minOf(w ?: 0, h ?: 0), slideIndex = i, isCarousel = true)
+                        } else {
+                            addImage(displayUrl, "Fotoğraf ${i + 1}", w, h)
+                        }
                     }
                 } else {
                     val dims = mediaObj.optJSONObject("dimensions")
                     val w = dims?.optInt("width", 0)?.takeIf { it > 0 }
                     val h = dims?.optInt("height", 0)?.takeIf { it > 0 }
+                    val displayUrl = mediaObj.optString("display_url").replace("\\u0026", "&").replace("\\/", "/").trim()
+                    if (firstThumbUrl == null && displayUrl.startsWith("http")) {
+                        firstThumbUrl = displayUrl
+                    }
                     if (mediaObj.optBoolean("is_video", false)) {
                         addVideo(mediaObj.optString("video_url"), minOf(w ?: 0, h ?: 0))
+                    } else {
+                        addImage(displayUrl, "Orijinal Fotoğraf", w, h)
                     }
-                    addImage(mediaObj.optString("display_url"), "Orijinal Fotoğraf", w, h)
                 }
             }
         }
@@ -2499,7 +2778,7 @@ class SocialImageExtractor(
             title = title,
             author = author,
             durationSeconds = null,
-            thumbnailUrl = images.firstOrNull()?.url,
+            thumbnailUrl = firstThumbUrl ?: images.firstOrNull()?.url,
             platform = PlatformType.INSTAGRAM,
             videoFormats = finalVideos,
             audioFormats = audioOptions,
@@ -2520,6 +2799,15 @@ class SocialImageExtractor(
             ?: doc.selectFirst("meta[property=og:site_name]")?.attr("content")?.takeIf { it.isNotBlank() }
 
         val candidateUrls = linkedSetOf<String>()
+
+        // 0) TikTok fotoğraf slayt (carousel) gönderileri için tüm slayt görsellerini çıkar
+        if (platform == PlatformType.TIKTOK) {
+            extractTikTokSlideImageUrls(doc, html).forEach { slideUrl ->
+                if (candidateUrls.size < MAX_WEB_IMAGES) {
+                    candidateUrls += normalizeImageUrl(slideUrl, platform)
+                }
+            }
+        }
 
         // 1) OpenGraph & Twitter Card görselleri
         doc.select("meta[property=og:image], meta[property=og:image:secure_url], meta[name=twitter:image], meta[name=twitter:image:src]")
@@ -2577,6 +2865,35 @@ class SocialImageExtractor(
             audioFormats = emptyList(),
             imageItems = images
         )
+    }
+
+    private fun extractTikTokSlideImageUrls(doc: org.jsoup.nodes.Document, html: String): List<String> {
+        val result = linkedSetOf<String>()
+        val scriptText = doc.selectFirst("script#__UNIVERSAL_DATA_FOR_REHYDRATION__")?.data()
+            ?.takeIf { it.isNotBlank() }
+            ?: html
+        val unescaped = scriptText
+            .replace("\\u002F", "/", ignoreCase = true)
+            .replace("\\u0026", "&", ignoreCase = true)
+            .replace("\\/", "/")
+
+        // imagePost.images[].imageURL.urlList dizisini tara
+        val imagePostRegex = Regex(
+            """"imagePost"\s*:\s*\{.*?"images"\s*:\s*\[(.*?)\]""",
+            setOf(RegexOption.DOT_MATCHES_ALL)
+        )
+        val urlListRegex = Regex(""""urlList"\s*:\s*\[([^\]]+)\]""")
+        val urlItemRegex = Regex(""""(https?://[^"]+)"""")
+
+        val block = imagePostRegex.find(unescaped)?.groupValues?.getOrNull(1) ?: unescaped
+        urlListRegex.findAll(block).forEach { listMatch ->
+            val firstUrl = urlItemRegex.find(listMatch.groupValues[1])?.groupValues?.getOrNull(1)
+            val safe = firstUrl?.let { UrlSanitizer.extractFirstValidUrl(it) }
+            if (safe != null && NetworkSecurityGuard.isSafePublicUrl(safe)) {
+                result += safe
+            }
+        }
+        return result.toList()
     }
 
     private fun normalizeImageUrl(url: String, platform: PlatformType): String {
@@ -2728,16 +3045,17 @@ class SocialImageExtractor(
             }
     }
 
-    private fun appendDownscaleIfSingleResolution(videos: List<MediaFormatOption>): List<MediaFormatOption> {
-        if (videos.isEmpty()) return videos
-        val distinctHeights = videos.map { it.resolutionHeight }.filter { it > 0 }.distinct()
-        if (distinctHeights.size == 1 && distinctHeights.first() > 480) {
-            return videos + YtDlpEngine.buildDownscaleOptions(videos.first(), distinctHeights.first())
+    internal fun appendDownscaleIfSingleResolution(videos: List<MediaFormatOption>): List<MediaFormatOption> {
+        if (videos.size != 1) return videos
+        val singleVideo = videos.first()
+        val height = singleVideo.resolutionHeight
+        if (height > 480) {
+            return videos + YtDlpEngine.buildDownscaleOptions(singleVideo, height)
         }
         // Çözünürlük HTML meta'sından okunamadıysa bile tüm Reels/sosyal videolarda
         // tutarlı şekilde 480p ve 360p FFmpeg küçültme seçeneklerini sun
-        if (distinctHeights.isEmpty() && videos.size == 1 && !videos.first().directUrl.isNullOrBlank()) {
-            return videos + YtDlpEngine.buildDownscaleOptions(videos.first(), 720)
+        if (height <= 0 && !singleVideo.directUrl.isNullOrBlank()) {
+            return videos + YtDlpEngine.buildDownscaleOptions(singleVideo, 720)
         }
         return videos
     }
@@ -2963,6 +3281,23 @@ class SocialImageExtractor(
             return IG_CROP_PATH_REGEX.containsMatchIn(lower) ||
                 IG_SQUARE_RESIZE_REGEX.containsMatchIn(lower) ||
                 lower.contains("stp=c")
+        }
+
+        /**
+         * Instagram shortcode'unu (örn. `DgSEDGdIdkt`) Base64url benzeri alfabe ile
+         * sayısal medya kimliğine (`media_id`) dönüştürür.
+         */
+        internal fun instagramShortcodeToMediaId(shortcode: String): String? {
+            val clean = shortcode.trim().takeIf { it.isNotEmpty() } ?: return null
+            val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+            var id = java.math.BigInteger.ZERO
+            val base = java.math.BigInteger.valueOf(64L)
+            for (ch in clean) {
+                val idx = alphabet.indexOf(ch)
+                if (idx < 0) return null
+                id = id.multiply(base).add(java.math.BigInteger.valueOf(idx.toLong()))
+            }
+            return id.takeIf { it > java.math.BigInteger.ZERO }?.toString()
         }
     }
 }
