@@ -52,19 +52,7 @@ class YtDlpEngine(
         val safeUrl = UrlSanitizer.extractFirstValidUrl(url)
             ?: throw IllegalArgumentException("Geçerli ve güvenli bir bağlantı bulunamadı.")
 
-        val cookieFile = if (useCookies) {
-            if (platform == PlatformType.YOUTUBE) {
-                if (cookieRepository?.hasYouTubeAuthCookies() == true) {
-                    cookieRepository.getCookieFile()
-                } else {
-                    null
-                }
-            } else {
-                cookieRepository?.getCookieFile()
-            }
-        } else {
-            null
-        }
+        val cookieFile = if (useCookies) cookieRepository?.getCookieFileForPlatform(platform) else null
 
         val request = YoutubeDLRequest(safeUrl).apply {
             addOption("--no-playlist")
@@ -131,14 +119,15 @@ class YtDlpEngine(
      */
     suspend fun fetchPlaylistInfo(
         url: String,
-        platform: PlatformType
+        platform: PlatformType,
+        useCookies: Boolean = true
     ): ExtractedMedia? = withContext(Dispatchers.IO) {
         val safeUrl = UrlSanitizer.extractFirstValidUrl(url) ?: return@withContext null
         val isIgStoryOrProfile = platform == PlatformType.INSTAGRAM &&
             SocialImageExtractor.isInstagramStoryOrProfileUrl(safeUrl)
         if (!isLikelyPlaylistUrl(safeUrl) && !isIgStoryOrProfile) return@withContext null
 
-        val cookieFile = cookieRepository?.getCookieFile()
+        val cookieFile = if (useCookies) cookieRepository?.getCookieFileForPlatform(platform) else null
         if (isIgStoryOrProfile && cookieFile == null) {
             return@withContext null
         }
@@ -149,6 +138,14 @@ class YtDlpEngine(
             addOption("--no-warnings")
             addOption("--socket-timeout", "25")
             addOption("--playlist-end", MAX_PLAYLIST_ENTRIES.toString())
+            if (platform == PlatformType.YOUTUBE) {
+                val extractorArgs = buildYoutubeExtractorArgs(
+                    hasCookies = cookieFile != null,
+                    poToken = null,
+                    visitorData = null
+                )
+                addOption("--extractor-args", extractorArgs)
+            }
             cookieFile?.let { file ->
                 addOption("--cookies", file.absolutePath)
             }
@@ -252,15 +249,7 @@ class YtDlpEngine(
             else -> 0
         }
         val activeCookieFile = if (settings.cookiesEnabled) {
-            if (task.platform == PlatformType.YOUTUBE) {
-                if (cookieRepository?.hasYouTubeAuthCookies() == true) {
-                    cookieRepository.getCookieFile()
-                } else {
-                    null
-                }
-            } else {
-                cookieRepository?.getCookieFile()
-            }
+            cookieRepository?.getCookieFileForPlatform(task.platform)
         } else {
             null
         }

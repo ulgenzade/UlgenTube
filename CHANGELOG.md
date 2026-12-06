@@ -2,6 +2,16 @@
 
 Bu projedeki tüm önemli değişiklikler bu dosyada belgelenir.
 
+## [2.3.2] - 2026-12-06
+
+### Düzeltmeler & İyileştirmeler
+- **Platform Bazlı Çerez İzolasyonu**: Kayıtlı tarayıcı/çerez oturumları artık Instagram, Reddit, TikTok, X ve diğer platformlar için yalnızca kendi alan adlarıyla eşleşen çerezleri kullanıyor; başka bir platformdaki oturum diğerini etkilemiyor.
+- **Instagram Oturum & Sniffer Doğruluğu**: Yalnızca başka platform çerezleri varken Instagram WebView Sniffer'ın atlanması giderildi; Instagram oturumu `sessionid`/`ds_user_id` ile doğrulanıyor.
+- **YouTube Innertube Çerez Sertleştirme**: Ayarlar'dan çerezler kapalıyken veya yalnızca anonim YouTube çerezleri varken Innertube API isteklerine çerez eklenmesi engellendi; süresi dolmuş çerezler filtrelendi.
+- **Oynatma Listesi & Yedek İndirme Kararlılığı**: `yt-dlp` oynatma listesi analizine platform bazlı çerez ve YouTube istemci ayarları eklendi; Instagram/TikTok/Reddit doğrudan video indirmelerinde bağlantı hatası olursa otomatik `yt-dlp` yedeğine geçiş sağlandı.
+
+---
+
 ## [2.3.1] - 2026-12-06
 
 ### Düzeltmeler

@@ -2,6 +2,7 @@ package com.ulgentube.app.engine
 
 import android.content.Context
 import android.net.Uri
+import com.ulgentube.app.domain.model.PlatformType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -56,6 +57,33 @@ class CookieRepository(private val context: Context) {
         val file = getCookieFile() ?: return false
         val content = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: return false
         return hasYouTubeAuthCookies(content)
+    }
+
+    /**
+     * Kayıtlı çerez dosyasında Instagram oturumuyla ilişkili geçerli bir kimlik çerezi
+     * (`sessionid` / `ds_user_id`) bulunup bulunmadığını döndürür.
+     */
+    fun hasInstagramAuthCookies(): Boolean {
+        val file = getCookieFile() ?: return false
+        val content = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: return false
+        return hasInstagramAuthCookies(content)
+    }
+
+    /**
+     * Kayıtlı çerez dosyasında verilen platformun alan adlarıyla eşleşen geçerli çerez
+     * bulunup bulunmadığını döndürür.
+     */
+    fun hasCookiesForPlatform(platform: PlatformType): Boolean {
+        val file = getCookieFile() ?: return false
+        val content = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: return false
+        return hasCookiesForPlatform(content, platform)
+    }
+
+    /**
+     * Yalnızca verilen platform için geçerli çerezler mevcutsa çerez dosyasını döndürür.
+     */
+    fun getCookieFileForPlatform(platform: PlatformType): File? {
+        return if (hasCookiesForPlatform(platform)) getCookieFile() else null
     }
 
     /**
@@ -242,7 +270,7 @@ class CookieRepository(private val context: Context) {
         private const val COOKIE_FILE_NAME = "cookies.txt"
         private const val MAX_COOKIE_FILE_BYTES = 2 * 1024 * 1024 // 2 MB
 
-        private val YOUTUBE_AUTH_COOKIE_NAMES = setOf(
+        internal val YOUTUBE_AUTH_COOKIE_NAMES = setOf(
             "SID",
             "HSID",
             "SSID",
@@ -254,6 +282,45 @@ class CookieRepository(private val context: Context) {
             "__Secure-3PAPISID",
             "LOGIN_INFO"
         )
+
+        private val INSTAGRAM_AUTH_COOKIE_NAMES = setOf(
+            "sessionid",
+            "ds_user_id"
+        )
+
+        internal fun hasInstagramAuthCookies(
+            content: String,
+            nowEpochSeconds: Long = System.currentTimeMillis() / 1000L
+        ): Boolean {
+            if (content.isBlank()) return false
+            return parseValidCookieLines(content, nowEpochSeconds).any { (cookieDomain, cookieName) ->
+                val isInstagram = cookieDomain == "instagram.com" || cookieDomain.endsWith(".instagram.com")
+                isInstagram && cookieName in INSTAGRAM_AUTH_COOKIE_NAMES
+            }
+        }
+
+        internal fun hasCookiesForPlatform(
+            content: String,
+            platform: PlatformType,
+            nowEpochSeconds: Long = System.currentTimeMillis() / 1000L
+        ): Boolean {
+            if (content.isBlank()) return false
+            return when (platform) {
+                PlatformType.YOUTUBE -> hasYouTubeAuthCookies(content, nowEpochSeconds)
+                PlatformType.INSTAGRAM -> hasCookiesForDomain(content, "instagram.com", nowEpochSeconds = nowEpochSeconds)
+                PlatformType.REDDIT -> hasCookiesForDomain(content, "reddit.com", nowEpochSeconds = nowEpochSeconds)
+                PlatformType.TIKTOK -> hasCookiesForDomain(content, "tiktok.com", nowEpochSeconds = nowEpochSeconds)
+                PlatformType.TWITTER_X -> hasCookiesForDomain(content, "x.com", "twitter.com", nowEpochSeconds = nowEpochSeconds)
+                PlatformType.FACEBOOK -> hasCookiesForDomain(content, "facebook.com", "fb.com", nowEpochSeconds = nowEpochSeconds)
+                PlatformType.PINTEREST -> hasCookiesForDomain(content, "pinterest.com", nowEpochSeconds = nowEpochSeconds)
+                PlatformType.TWITCH -> hasCookiesForDomain(content, "twitch.tv", nowEpochSeconds = nowEpochSeconds)
+                PlatformType.KICK -> hasCookiesForDomain(content, "kick.com", nowEpochSeconds = nowEpochSeconds)
+                PlatformType.VIMEO -> hasCookiesForDomain(content, "vimeo.com", nowEpochSeconds = nowEpochSeconds)
+                PlatformType.SOUNDCLOUD -> hasCookiesForDomain(content, "soundcloud.com", nowEpochSeconds = nowEpochSeconds)
+                PlatformType.DIRECT_IMAGE, PlatformType.OTHER ->
+                    parseValidCookieLines(content, nowEpochSeconds).any()
+            }
+        }
 
         internal fun hasCookiesForDomain(
             content: String,

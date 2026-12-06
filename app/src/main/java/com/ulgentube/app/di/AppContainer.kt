@@ -136,7 +136,8 @@ class DefaultAppContainer(
             localFfmpegProcessor = localFfmpegProcessor,
             parallelRangeDownloader = parallelRangeDownloader,
             cookieRepository = cookieRepository,
-            poTokenProvider = youTubePoTokenProvider
+            poTokenProvider = youTubePoTokenProvider,
+            settingsRepository = settingsRepository
         )
     }
 

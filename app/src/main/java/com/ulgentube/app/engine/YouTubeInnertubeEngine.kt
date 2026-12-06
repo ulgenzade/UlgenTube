@@ -37,7 +37,8 @@ class YouTubeInnertubeEngine(
     private val localFfmpegProcessor: LocalFfmpegProcessor,
     private val parallelRangeDownloader: ParallelRangeDownloader? = null,
     private val cookieRepository: CookieRepository? = null,
-    private val poTokenProvider: YouTubePoTokenProvider? = null
+    private val poTokenProvider: YouTubePoTokenProvider? = null,
+    private val settingsRepository: com.ulgentube.app.data.local.SettingsRepository? = null
 ) {
 
     /**
@@ -201,6 +202,7 @@ class YouTubeInnertubeEngine(
     ): ExtractedMedia = withContext(Dispatchers.IO) {
         val videoId = extractVideoId(url)
             ?: throw IllegalArgumentException("Geçerli bir YouTube video kimliği bulunamadı.")
+        val allowYouTubeCookies = settingsRepository?.getCurrentSettings()?.cookiesEnabled ?: true
 
         // 1) Birincil istemci: IOS 20.10.4 — tek istekte 4K/2K/1080p60/HDR + AV1/VP9/H.264 +
         // çok dilli dublaj (audioTrack) + altyazı (captionTracks) döndürür.
@@ -212,7 +214,8 @@ class YouTubeInnertubeEngine(
             userAgent = IOS_YOUTUBE_USER_AGENT,
             extraClientFields = """"deviceMake":"Apple","deviceModel":"iPhone16,2","osName":"iPhone","osVersion":"18.3.2.22D82"""",
             poToken = poToken,
-            visitorData = visitorData
+            visitorData = visitorData,
+            allowCookies = allowYouTubeCookies
         )
         // 2) IOS_PRODUCER: PO Token gerektirmeden 403'süz garantili M4A (itag 140) ses akışı sağlar
         val iosProducerJson = queryInnertubeClient(
@@ -223,7 +226,8 @@ class YouTubeInnertubeEngine(
             userAgent = IOS_PRODUCER_USER_AGENT,
             extraClientFields = """"deviceMake":"Apple","deviceModel":"iPhone16,2","osName":"iPhone","osVersion":"18.3.2.22D82"""",
             poToken = poToken,
-            visitorData = visitorData
+            visitorData = visitorData,
+            allowCookies = allowYouTubeCookies
         )
         // 3) Yedek istemci: ANDROID 20.10.38 (IOS başarısız olursa)
         val androidJson = if (iosJson == null) {
@@ -235,7 +239,8 @@ class YouTubeInnertubeEngine(
                 userAgent = ANDROID_YOUTUBE_USER_AGENT,
                 extraClientFields = """"androidSdkVersion":34,"osName":"Android","osVersion":"14"""",
                 poToken = poToken,
-                visitorData = visitorData
+                visitorData = visitorData,
+                allowCookies = allowYouTubeCookies
             )
         } else {
             null
@@ -712,6 +717,7 @@ class YouTubeInnertubeEngine(
         val isAudioTask = task.isAudioExtraction || task.category == MediaCategory.AUDIO
         val targetExt = task.targetExtension.lowercase(Locale.ROOT).ifBlank { if (isAudioTask) "mp3" else "mp4" }
         val hasClip = task.clipStartSeconds != null || task.clipEndSeconds != null
+        val allowYouTubeCookies = settingsRepository?.getCurrentSettings()?.cookiesEnabled ?: true
         val targetHeight = Regex("""(\d{3,4})\s*p""", RegexOption.IGNORE_CASE)
             .find(task.formatLabel)
             ?.groupValues
@@ -737,7 +743,7 @@ class YouTubeInnertubeEngine(
                     message = "Ses akışı başarısız oldu, IOS_PRODUCER taze URL yedeğine geçildi",
                     metadata = mapOf("url" to task.url, "reason" to audioErr.message)
                 )
-                val freshAudioUrl = fetchFreshProducerAudioUrl(task.url) ?: throw audioErr
+                val freshAudioUrl = fetchFreshProducerAudioUrl(task.url, allowYouTubeCookies) ?: throw audioErr
                 runCatching { rawAudioFile.delete() }
                 downloadStreamWithChunks(freshAudioUrl, rawAudioFile, parallelConnections, maxSpeedBytesPerSec) { p, speed ->
                     onProgress((p * 0.92f).coerceIn(0f, 92f), speed, DownloadStatus.DOWNLOADING)
@@ -789,7 +795,7 @@ class YouTubeInnertubeEngine(
                     message = "Video akışı başarısız oldu, IOS_PRODUCER/ANDROID taze URL yedeğine geçildi",
                     metadata = mapOf("url" to task.url, "reason" to videoErr.message)
                 )
-                val freshVideoUrl = fetchFreshProducerVideoUrl(task.url, targetHeight) ?: throw videoErr
+                val freshVideoUrl = fetchFreshProducerVideoUrl(task.url, targetHeight, allowYouTubeCookies) ?: throw videoErr
                 runCatching { rawVideoFile.delete() }
                 downloadStreamWithChunks(freshVideoUrl, rawVideoFile, parallelConnections, maxSpeedBytesPerSec) { p, speed ->
                     onProgress((p * 0.82f).coerceIn(0f, 82f), speed, DownloadStatus.DOWNLOADING)
@@ -812,7 +818,7 @@ class YouTubeInnertubeEngine(
                         "reason" to audioErr.message
                     )
                 )
-                val fallbackAudioUrl = fetchFreshProducerAudioUrl(task.url)
+                val fallbackAudioUrl = fetchFreshProducerAudioUrl(task.url, allowYouTubeCookies)
                     ?: throw audioErr
                 runCatching { rawAudioFile.delete() }
                 downloadStreamWithChunks(fallbackAudioUrl, rawAudioFile, parallelConnections, maxSpeedBytesPerSec) { p, speed ->
@@ -852,7 +858,7 @@ class YouTubeInnertubeEngine(
                 message = "Tekli video akışı başarısız oldu, taze URL yedeğine geçildi",
                 metadata = mapOf("url" to task.url, "reason" to videoErr.message)
             )
-            val freshVideoUrl = fetchFreshProducerVideoUrl(task.url, targetHeight) ?: throw videoErr
+            val freshVideoUrl = fetchFreshProducerVideoUrl(task.url, targetHeight, allowYouTubeCookies) ?: throw videoErr
             runCatching { singleFile.delete() }
             downloadStreamWithChunks(freshVideoUrl, singleFile, parallelConnections, maxSpeedBytesPerSec) { p, speed ->
                 onProgress((p * 0.94f).coerceIn(0f, 94f), speed, DownloadStatus.DOWNLOADING)
@@ -1095,7 +1101,10 @@ class YouTubeInnertubeEngine(
         }
     }
 
-    private fun fetchFreshProducerAudioUrl(videoUrl: String): String? {
+    private fun fetchFreshProducerAudioUrl(
+        videoUrl: String,
+        allowCookies: Boolean = true
+    ): String? {
         val videoId = extractVideoId(videoUrl) ?: return null
         val json = queryInnertubeClient(
             videoId = videoId,
@@ -1103,7 +1112,8 @@ class YouTubeInnertubeEngine(
             clientVersion = "0.147.945",
             clientIdHeader = "92",
             userAgent = IOS_PRODUCER_USER_AGENT,
-            extraClientFields = """"deviceMake":"Apple","deviceModel":"iPhone16,2","osName":"iPhone","osVersion":"18.3.2.22D82""""
+            extraClientFields = """"deviceMake":"Apple","deviceModel":"iPhone16,2","osName":"iPhone","osVersion":"18.3.2.22D82"""",
+            allowCookies = allowCookies
         ) ?: return null
         val arr = json.optJSONObject("streamingData")?.optJSONArray("adaptiveFormats") ?: return null
         var best140: String? = null
@@ -1123,7 +1133,11 @@ class YouTubeInnertubeEngine(
         return best140 ?: bestAnyM4a
     }
 
-    private fun fetchFreshProducerVideoUrl(videoUrl: String, targetHeight: Int?): String? {
+    private fun fetchFreshProducerVideoUrl(
+        videoUrl: String,
+        targetHeight: Int?,
+        allowCookies: Boolean = true
+    ): String? {
         val videoId = extractVideoId(videoUrl) ?: return null
         val producerJson = queryInnertubeClient(
             videoId = videoId,
@@ -1131,7 +1145,8 @@ class YouTubeInnertubeEngine(
             clientVersion = "0.147.945",
             clientIdHeader = "92",
             userAgent = IOS_PRODUCER_USER_AGENT,
-            extraClientFields = """"deviceMake":"Apple","deviceModel":"iPhone16,2","osName":"iPhone","osVersion":"18.3.2.22D82""""
+            extraClientFields = """"deviceMake":"Apple","deviceModel":"iPhone16,2","osName":"iPhone","osVersion":"18.3.2.22D82"""",
+            allowCookies = allowCookies
         )
         val androidJson = queryInnertubeClient(
             videoId = videoId,
@@ -1139,7 +1154,8 @@ class YouTubeInnertubeEngine(
             clientVersion = "20.10.38",
             clientIdHeader = "3",
             userAgent = ANDROID_YOUTUBE_USER_AGENT,
-            extraClientFields = """"androidSdkVersion":34,"osName":"Android","osVersion":"14""""
+            extraClientFields = """"androidSdkVersion":34,"osName":"Android","osVersion":"14"""",
+            allowCookies = allowCookies
         )
 
         data class CandidateVideo(
@@ -1207,7 +1223,8 @@ class YouTubeInnertubeEngine(
         userAgent: String,
         extraClientFields: String,
         poToken: String? = null,
-        visitorData: String? = null
+        visitorData: String? = null,
+        allowCookies: Boolean = true
     ): JSONObject? {
         val safeVisitorData = visitorData?.trim()?.takeIf { it.isNotBlank() && !it.contains('"') && !it.contains('\\') }
         val safePoToken = poToken?.trim()?.takeIf { it.isNotBlank() && !it.contains('"') && !it.contains('\\') }
@@ -1254,7 +1271,7 @@ class YouTubeInnertubeEngine(
 
         // Kullanıcı YouTube oturumu açtıysa Cookie + SAPISIDHASH ekleyerek
         // çok dilli dublaj ve 1080p Premium akışlarındaki 403 kısıtını aş
-        val ytAuth = buildYouTubeAuthHeaders()
+        val ytAuth = if (allowCookies) buildYouTubeAuthHeaders() else null
         if (ytAuth != null) {
             requestBuilder.header("Cookie", ytAuth.first)
             if (ytAuth.second != null) {
@@ -1281,6 +1298,7 @@ class YouTubeInnertubeEngine(
 
     private fun buildYouTubeAuthHeaders(): Pair<String, String?>? {
         val merged = linkedMapOf<String, String>()
+        val nowEpochSeconds = System.currentTimeMillis() / 1000L
         val cookieFile = cookieRepository?.getCookieFile()
         if (cookieFile != null && cookieFile.exists()) {
             runCatching {
@@ -1290,7 +1308,7 @@ class YouTubeInnertubeEngine(
                         if (line.isEmpty()) return@forEach
                         val normalized = when {
                             line.startsWith("#HttpOnly_", ignoreCase = true) ->
-                                line.removePrefix("#HttpOnly_").removePrefix("#httponly_")
+                                line.substring("#HttpOnly_".length)
                             line.startsWith("#") -> return@forEach
                             else -> line
                         }
@@ -1299,6 +1317,10 @@ class YouTubeInnertubeEngine(
                             (fields[0].contains("youtube.com", ignoreCase = true) ||
                                 fields[0].contains("google.com", ignoreCase = true))
                         ) {
+                            val expiry = fields[4].trim().toLongOrNull()
+                            if (expiry != null && expiry > 0L && expiry < nowEpochSeconds) {
+                                return@forEach
+                            }
                             val name = fields[5].trim()
                             val value = fields[6].trim()
                             if (name.isNotBlank() && value.isNotBlank()) {
@@ -1325,7 +1347,9 @@ class YouTubeInnertubeEngine(
                     }
                 }
         }
-        if (merged.isEmpty()) return null
+        if (merged.isEmpty() || merged.keys.none { it in CookieRepository.YOUTUBE_AUTH_COOKIE_NAMES }) {
+            return null
+        }
 
         val cookieHeader = merged.entries.joinToString("; ") { "${it.key}=${it.value}" }
         val sapisid = merged["__Secure-3PAPISID"] ?: merged["SAPISID"] ?: merged["__Secure-1PAPISID"]

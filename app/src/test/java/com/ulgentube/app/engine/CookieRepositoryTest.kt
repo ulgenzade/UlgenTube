@@ -1,5 +1,6 @@
 package com.ulgentube.app.engine
 
+import com.ulgentube.app.domain.model.PlatformType
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -67,5 +68,60 @@ class CookieRepositoryTest {
 
         assertFalse(CookieRepository.hasYouTubeAuthCookies(expiredContent, nowEpochSeconds = nowEpoch))
         assertTrue(CookieRepository.hasYouTubeAuthCookies(sessionContent, nowEpochSeconds = nowEpoch))
+    }
+
+    @Test
+    fun instagramAuthCookies_requireSessionIdOrDsUserIdAndIgnoreAnonymousOrOtherPlatforms() {
+        val youtubeOnly = """
+            # Netscape HTTP Cookie File
+            .youtube.com	TRUE	/	TRUE	$futureEpoch	LOGIN_INFO	yt_token
+        """.trimIndent()
+        val anonymousInstagram = """
+            # Netscape HTTP Cookie File
+            .instagram.com	TRUE	/	TRUE	$futureEpoch	csrftoken	csrf_val
+            .instagram.com	TRUE	/	TRUE	$futureEpoch	mid	mid_val
+        """.trimIndent()
+        val authenticatedInstagram = """
+            # Netscape HTTP Cookie File
+            #HttpOnly_.instagram.com	TRUE	/	TRUE	$futureEpoch	sessionid	ig_session
+        """.trimIndent()
+        val expiredInstagram = """
+            # Netscape HTTP Cookie File
+            .instagram.com	TRUE	/	TRUE	$pastEpoch	sessionid	expired_ig_session
+        """.trimIndent()
+
+        assertFalse(CookieRepository.hasCookiesForPlatform(youtubeOnly, PlatformType.INSTAGRAM, nowEpochSeconds = nowEpoch))
+        assertFalse(CookieRepository.hasInstagramAuthCookies(youtubeOnly, nowEpochSeconds = nowEpoch))
+
+        assertTrue(CookieRepository.hasCookiesForPlatform(anonymousInstagram, PlatformType.INSTAGRAM, nowEpochSeconds = nowEpoch))
+        assertFalse(CookieRepository.hasInstagramAuthCookies(anonymousInstagram, nowEpochSeconds = nowEpoch))
+
+        assertTrue(CookieRepository.hasInstagramAuthCookies(authenticatedInstagram, nowEpochSeconds = nowEpoch))
+        assertFalse(CookieRepository.hasInstagramAuthCookies(expiredInstagram, nowEpochSeconds = nowEpoch))
+    }
+
+    @Test
+    fun platformCookieIsolation_isolatesEachPlatformDomain() {
+        val mixedSocialContent = """
+            # Netscape HTTP Cookie File
+            .reddit.com	TRUE	/	TRUE	$futureEpoch	reddit_session	r_sess
+            .tiktok.com	TRUE	/	TRUE	$futureEpoch	sessionid	tt_sess
+            .x.com	TRUE	/	TRUE	$futureEpoch	auth_token	x_auth
+        """.trimIndent()
+
+        assertTrue(CookieRepository.hasCookiesForPlatform(mixedSocialContent, PlatformType.REDDIT, nowEpochSeconds = nowEpoch))
+        assertTrue(CookieRepository.hasCookiesForPlatform(mixedSocialContent, PlatformType.TIKTOK, nowEpochSeconds = nowEpoch))
+        assertTrue(CookieRepository.hasCookiesForPlatform(mixedSocialContent, PlatformType.TWITTER_X, nowEpochSeconds = nowEpoch))
+
+        assertFalse(CookieRepository.hasCookiesForPlatform(mixedSocialContent, PlatformType.INSTAGRAM, nowEpochSeconds = nowEpoch))
+        assertFalse(CookieRepository.hasCookiesForPlatform(mixedSocialContent, PlatformType.YOUTUBE, nowEpochSeconds = nowEpoch))
+        assertTrue(CookieRepository.hasCookiesForPlatform(mixedSocialContent, PlatformType.OTHER, nowEpochSeconds = nowEpoch))
+
+        val twitterDomainOnly = """
+            # Netscape HTTP Cookie File
+            .twitter.com	TRUE	/	TRUE	$futureEpoch	auth_token	tw_auth
+        """.trimIndent()
+        assertTrue(CookieRepository.hasCookiesForPlatform(twitterDomainOnly, PlatformType.TWITTER_X, nowEpochSeconds = nowEpoch))
+        assertFalse(CookieRepository.hasCookiesForPlatform(twitterDomainOnly, PlatformType.REDDIT, nowEpochSeconds = nowEpoch))
     }
 }

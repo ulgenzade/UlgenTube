@@ -44,8 +44,11 @@ class HybridMediaExtractor(
                         return@runCatching fastAlbumOrPlaylist.copy(isPlaylist = true)
                     }
                 }
+                val playlistSettings = settingsRepository?.getCurrentSettings()
+                val usePlaylistCookies = (playlistSettings?.cookiesEnabled ?: true) &&
+                    cookieRepository?.hasCookiesForPlatform(platform) == true
                 val playlistMedia = runCatching {
-                    ytDlpEngine.fetchPlaylistInfo(cleanUrl, platform)
+                    ytDlpEngine.fetchPlaylistInfo(cleanUrl, platform, useCookies = usePlaylistCookies)
                 }.getOrNull()
                 if (playlistMedia != null && playlistMedia.playlistEntries.size >= 2) {
                     return@runCatching playlistMedia.copy(isPlaylist = true)
@@ -159,7 +162,9 @@ class HybridMediaExtractor(
         val targetUrl = socialResult?.originalUrl?.takeIf { it.isNotBlank() }
             ?: runCatching { socialImageExtractor.resolveRedditCanonicalUrl(url) }.getOrDefault(url)
 
-        val useCookies = cookieRepository?.hasCookies() == true
+        val settings = settingsRepository?.getCurrentSettings()
+        val useCookies = (settings?.cookiesEnabled ?: true) &&
+            cookieRepository?.hasCookiesForPlatform(PlatformType.REDDIT) == true
         val ytAttempt = runCatching {
             ytDlpEngine.fetchMediaInfo(targetUrl, PlatformType.REDDIT, useCookies = useCookies)
         }
@@ -292,7 +297,10 @@ class HybridMediaExtractor(
             return analyzeInstagramStoryOrProfile(url)
         }
 
-        val hasSession = cookieRepository?.hasCookies() == true
+        val settings = settingsRepository?.getCurrentSettings()
+        val cookiesEnabled = settings?.cookiesEnabled ?: true
+        val hasSession = cookiesEnabled && cookieRepository?.hasInstagramAuthCookies() == true
+        val hasInstagramCookies = cookiesEnabled && cookieRepository?.hasCookiesForPlatform(PlatformType.INSTAGRAM) == true
         val fastResult = runCatching {
             socialImageExtractor.extract(url, PlatformType.INSTAGRAM)
         }
@@ -337,7 +345,7 @@ class HybridMediaExtractor(
         }
 
         val ytResult = runCatching {
-            ytDlpEngine.fetchMediaInfo(url, PlatformType.INSTAGRAM)
+            ytDlpEngine.fetchMediaInfo(url, PlatformType.INSTAGRAM, useCookies = hasInstagramCookies)
         }
         if (ytResult.isSuccess) {
             return ytResult.getOrThrow()
@@ -368,10 +376,14 @@ class HybridMediaExtractor(
      * akıllıca yönlendirerek en zengin sonucu döndürür.
      */
     private suspend fun analyzeInstagramStoryOrProfile(url: String): ExtractedMedia {
-        val hasCookies = cookieRepository?.hasCookies() == true
+        val settings = settingsRepository?.getCurrentSettings()
+        val hasInstagramCookies = (settings?.cookiesEnabled ?: true) &&
+            cookieRepository?.hasCookiesForPlatform(PlatformType.INSTAGRAM) == true
 
-        val ytPlaylistResult = if (hasCookies) {
-            runCatching { ytDlpEngine.fetchPlaylistInfo(url, PlatformType.INSTAGRAM) }.getOrNull()
+        val ytPlaylistResult = if (hasInstagramCookies) {
+            runCatching {
+                ytDlpEngine.fetchPlaylistInfo(url, PlatformType.INSTAGRAM, useCookies = true)
+            }.getOrNull()
         } else {
             null
         }
@@ -406,7 +418,7 @@ class HybridMediaExtractor(
         if (socialMedia != null) return socialMedia
 
         val ytSingleResult = runCatching {
-            ytDlpEngine.fetchMediaInfo(url, PlatformType.INSTAGRAM, useCookies = hasCookies)
+            ytDlpEngine.fetchMediaInfo(url, PlatformType.INSTAGRAM, useCookies = hasInstagramCookies)
         }
         if (ytSingleResult.isSuccess) {
             return ytSingleResult.getOrThrow()
@@ -439,8 +451,11 @@ class HybridMediaExtractor(
         url: String,
         platform: PlatformType
     ): ExtractedMedia {
+        val settings = settingsRepository?.getCurrentSettings()
+        val useCookies = (settings?.cookiesEnabled ?: true) &&
+            cookieRepository?.hasCookiesForPlatform(platform) == true
         val ytResult = runCatching {
-            ytDlpEngine.fetchMediaInfo(url, platform)
+            ytDlpEngine.fetchMediaInfo(url, platform, useCookies = useCookies)
         }
 
         if (ytResult.isSuccess) {

@@ -810,7 +810,20 @@ class DownloadRepository(
                     if (directErr is kotlinx.coroutines.CancellationException) {
                         throw directErr
                     }
-                    if (requiresYtDlpOrFfmpeg) {
+                    val canFallbackToYtDlp = task.category != MediaCategory.IMAGE &&
+                        task.platform != PlatformType.DIRECT_IMAGE &&
+                        task.url.isNotBlank()
+                    if (canFallbackToYtDlp) {
+                        com.ulgentube.app.util.DiagnosticLogManager.recordError(
+                            tag = "DirectFallbackToYtDlp",
+                            summary = "Doğrudan medya indirmesi başarısız, yt-dlp yedeğine geçildi",
+                            throwable = directErr,
+                            metadata = mapOf(
+                                "url" to task.url,
+                                "platform" to task.platform.name,
+                                "format" to task.formatLabel
+                            )
+                        )
                         tempDir.listFiles()?.forEach { runCatching { it.delete() } }
                         val ytTask = task.copy(directUrl = null)
                         ytDlpEngine.download(
