@@ -268,13 +268,14 @@ class YouTubeInnertubeEngine(
             val isHdr: Boolean,
             val audioTrackId: String? = null,
             val audioTrackName: String? = null,
-            val audioIsDefault: Boolean = false
+            val audioIsDefault: Boolean = false,
+            val isFromProducer: Boolean = false
         )
 
         val allStreams = mutableListOf<RawYtStream>()
         val seenStreamKeys = linkedSetOf<String>()
 
-        fun collectFrom(arr: JSONArray?, isMuxed: Boolean) {
+        fun collectFrom(arr: JSONArray?, isMuxed: Boolean, isFromProducer: Boolean = false) {
             if (arr == null) return
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
@@ -332,17 +333,18 @@ class YouTubeInnertubeEngine(
                     isHdr = isHdr,
                     audioTrackId = trackId,
                     audioTrackName = trackName,
-                    audioIsDefault = trackIsDefault
+                    audioIsDefault = trackIsDefault,
+                    isFromProducer = isFromProducer
                 )
             }
         }
 
-        // Önce IOS_PRODUCER (403'süz garantili itag 140 M4A ses), ardından IOS/ANDROID (4K/2K/dublaj/altyazı)
+        // Önce IOS_PRODUCER (403'süz garantili itag 140 M4A ses + 206 video), ardından IOS/ANDROID
         // Not: IOS_PRODUCER'dan gelen garantili M4A ses URL'sini ayrıca saklıyoruz.
         val producerStreams = mutableListOf<RawYtStream>()
         iosProducerJson?.optJSONObject("streamingData")?.let { sd ->
             val before = allStreams.size
-            collectFrom(sd.optJSONArray("adaptiveFormats"), isMuxed = false)
+            collectFrom(sd.optJSONArray("adaptiveFormats"), isMuxed = false, isFromProducer = true)
             if (allStreams.size > before) {
                 producerStreams += allStreams.subList(before, allStreams.size)
             }
@@ -449,6 +451,7 @@ class YouTubeInnertubeEngine(
                             else -> 1
                         }
                     }
+                        .thenBy { if (it.isFromProducer) 1 else 0 }
                         .thenBy { it.bitrate }
                 ) ?: list.first()
                 key to chosen
@@ -709,6 +712,11 @@ class YouTubeInnertubeEngine(
         val isAudioTask = task.isAudioExtraction || task.category == MediaCategory.AUDIO
         val targetExt = task.targetExtension.lowercase(Locale.ROOT).ifBlank { if (isAudioTask) "mp3" else "mp4" }
         val hasClip = task.clipStartSeconds != null || task.clipEndSeconds != null
+        val targetHeight = Regex("""(\d{3,4})\s*p""", RegexOption.IGNORE_CASE)
+            .find(task.formatLabel)
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.toIntOrNull()
 
         if (isAudioTask) {
             val audioUrl = rawDirect.substringAfter(DUAL_STREAM_SEPARATOR, rawDirect).trim()
@@ -717,8 +725,23 @@ class YouTubeInnertubeEngine(
             }
 
             val rawAudioFile = File(tempDir, "raw_audio.m4a")
-            downloadStreamWithChunks(audioUrl, rawAudioFile, parallelConnections, maxSpeedBytesPerSec) { p, speed ->
-                onProgress((p * 0.92f).coerceIn(0f, 92f), speed, DownloadStatus.DOWNLOADING)
+            try {
+                downloadStreamWithChunks(audioUrl, rawAudioFile, parallelConnections, maxSpeedBytesPerSec) { p, speed ->
+                    onProgress((p * 0.92f).coerceIn(0f, 92f), speed, DownloadStatus.DOWNLOADING)
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (audioErr: Exception) {
+                com.ulgentube.app.util.DiagnosticLogManager.recordEvent(
+                    tag = "AudioOnlyFallback",
+                    message = "Ses akışı başarısız oldu, IOS_PRODUCER taze URL yedeğine geçildi",
+                    metadata = mapOf("url" to task.url, "reason" to audioErr.message)
+                )
+                val freshAudioUrl = fetchFreshProducerAudioUrl(task.url) ?: throw audioErr
+                runCatching { rawAudioFile.delete() }
+                downloadStreamWithChunks(freshAudioUrl, rawAudioFile, parallelConnections, maxSpeedBytesPerSec) { p, speed ->
+                    onProgress((p * 0.92f).coerceIn(0f, 92f), speed, DownloadStatus.DOWNLOADING)
+                }
             }
 
             if (targetExt == "m4a" && !hasClip) {
@@ -754,8 +777,23 @@ class YouTubeInnertubeEngine(
             val rawVideoFile = File(tempDir, "raw_video.mp4")
             val rawAudioFile = File(tempDir, "raw_audio.m4a")
 
-            downloadStreamWithChunks(videoUrl, rawVideoFile, parallelConnections, maxSpeedBytesPerSec) { p, speed ->
-                onProgress((p * 0.82f).coerceIn(0f, 82f), speed, DownloadStatus.DOWNLOADING)
+            try {
+                downloadStreamWithChunks(videoUrl, rawVideoFile, parallelConnections, maxSpeedBytesPerSec) { p, speed ->
+                    onProgress((p * 0.82f).coerceIn(0f, 82f), speed, DownloadStatus.DOWNLOADING)
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (videoErr: Exception) {
+                com.ulgentube.app.util.DiagnosticLogManager.recordEvent(
+                    tag = "VideoFallback",
+                    message = "Video akışı başarısız oldu, IOS_PRODUCER/ANDROID taze URL yedeğine geçildi",
+                    metadata = mapOf("url" to task.url, "reason" to videoErr.message)
+                )
+                val freshVideoUrl = fetchFreshProducerVideoUrl(task.url, targetHeight) ?: throw videoErr
+                runCatching { rawVideoFile.delete() }
+                downloadStreamWithChunks(freshVideoUrl, rawVideoFile, parallelConnections, maxSpeedBytesPerSec) { p, speed ->
+                    onProgress((p * 0.82f).coerceIn(0f, 82f), speed, DownloadStatus.DOWNLOADING)
+                }
             }
             try {
                 downloadStreamWithChunks(audioUrl, rawAudioFile, parallelConnections, maxSpeedBytesPerSec) { p, speed ->
@@ -802,8 +840,23 @@ class YouTubeInnertubeEngine(
             throw SecurityException("Güvensiz video akış URL'si.")
         }
         val singleFile = File(tempDir, "raw_muxed.mp4")
-        downloadStreamWithChunks(videoUrl, singleFile, parallelConnections, maxSpeedBytesPerSec) { p, speed ->
-            onProgress((p * 0.94f).coerceIn(0f, 94f), speed, DownloadStatus.DOWNLOADING)
+        try {
+            downloadStreamWithChunks(videoUrl, singleFile, parallelConnections, maxSpeedBytesPerSec) { p, speed ->
+                onProgress((p * 0.94f).coerceIn(0f, 94f), speed, DownloadStatus.DOWNLOADING)
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (videoErr: Exception) {
+            com.ulgentube.app.util.DiagnosticLogManager.recordEvent(
+                tag = "MuxedVideoFallback",
+                message = "Tekli video akışı başarısız oldu, taze URL yedeğine geçildi",
+                metadata = mapOf("url" to task.url, "reason" to videoErr.message)
+            )
+            val freshVideoUrl = fetchFreshProducerVideoUrl(task.url, targetHeight) ?: throw videoErr
+            runCatching { singleFile.delete() }
+            downloadStreamWithChunks(freshVideoUrl, singleFile, parallelConnections, maxSpeedBytesPerSec) { p, speed ->
+                onProgress((p * 0.94f).coerceIn(0f, 94f), speed, DownloadStatus.DOWNLOADING)
+            }
         }
 
         if (hasClip || (task.transcodeTargetHeight != null && task.transcodeTargetHeight > 0)) {
@@ -1068,6 +1121,82 @@ class YouTubeInnertubeEngine(
             if (bestAnyM4a == null) bestAnyM4a = u
         }
         return best140 ?: bestAnyM4a
+    }
+
+    private fun fetchFreshProducerVideoUrl(videoUrl: String, targetHeight: Int?): String? {
+        val videoId = extractVideoId(videoUrl) ?: return null
+        val producerJson = queryInnertubeClient(
+            videoId = videoId,
+            clientName = "IOS_PRODUCER",
+            clientVersion = "0.147.945",
+            clientIdHeader = "92",
+            userAgent = IOS_PRODUCER_USER_AGENT,
+            extraClientFields = """"deviceMake":"Apple","deviceModel":"iPhone16,2","osName":"iPhone","osVersion":"18.3.2.22D82""""
+        )
+        val androidJson = queryInnertubeClient(
+            videoId = videoId,
+            clientName = "ANDROID",
+            clientVersion = "20.10.38",
+            clientIdHeader = "3",
+            userAgent = ANDROID_YOUTUBE_USER_AGENT,
+            extraClientFields = """"androidSdkVersion":34,"osName":"Android","osVersion":"14""""
+        )
+
+        data class CandidateVideo(
+            val url: String,
+            val height: Int,
+            val isH264Mp4: Boolean,
+            val isMp4: Boolean,
+            val isFromProducer: Boolean,
+            val bitrate: Long
+        )
+
+        val candidates = mutableListOf<CandidateVideo>()
+        listOfNotNull(
+            producerJson?.let { it to true },
+            androidJson?.let { it to false }
+        ).forEach { (json, fromProducer) ->
+            val sd = json.optJSONObject("streamingData") ?: return@forEach
+            listOfNotNull(sd.optJSONArray("adaptiveFormats"), sd.optJSONArray("formats")).forEach { arr ->
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val u = obj.optString("url").trim()
+                    if (u.isBlank() || !NetworkSecurityGuard.isSafePublicUrl(u)) continue
+                    val mimeRaw = obj.optString("mimeType").lowercase(Locale.ROOT)
+                    if (!mimeRaw.startsWith("video/")) continue
+                    val w = obj.optInt("width", 0)
+                    val h = obj.optInt("height", 0)
+                    val effHeight = if (w > 0 && h > 0) minOf(w, h) else h
+                    if (effHeight <= 0) continue
+                    val isMp4 = mimeRaw.contains("mp4")
+                    val isH264 = isMp4 && mimeRaw.contains("avc1")
+                    val bitrate = obj.optLong("averageBitrate", obj.optLong("bitrate", 0L))
+                    candidates += CandidateVideo(u, effHeight, isH264, isMp4, fromProducer, bitrate)
+                }
+            }
+        }
+        if (candidates.isEmpty()) return null
+
+        val pool = if (targetHeight != null) {
+            candidates.filter { it.height <= targetHeight }.ifEmpty { candidates }
+        } else {
+            candidates
+        }
+
+        val bestHeight = pool.maxOf { it.height }
+        return pool
+            .filter { it.height == bestHeight }
+            .maxWithOrNull(
+                compareBy<CandidateVideo> {
+                    when {
+                        it.isH264Mp4 -> 3
+                        it.isMp4 -> 2
+                        else -> 1
+                    }
+                }
+                    .thenBy { if (it.isFromProducer) 1 else 0 }
+                    .thenBy { it.bitrate }
+            )?.url
     }
 
     private fun queryInnertubeClient(

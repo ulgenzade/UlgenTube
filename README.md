@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img alt="Sürüm" src="https://img.shields.io/badge/Sürüm-v2.3.0-FF4D8D" />
+  <img alt="Sürüm" src="https://img.shields.io/badge/Sürüm-v2.3.1-FF4D8D" />
   <img alt="Android" src="https://img.shields.io/badge/Android-API%2024%2B-3DDC84?logo=android&logoColor=white" />
   <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?logo=kotlin&logoColor=white" />
   <img alt="Jetpack Compose" src="https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white" />
@@ -27,11 +27,11 @@ Hazır imzalı APK paketlerini [**GitHub Releases**](https://github.com/ulgenzad
 
 | Paket | Önerilen Cihaz |
 | :--- | :--- |
-| **`UlgenTube-v2.3.0-arm64-v8a.apk`** *(Önerilen)* | Modern 64-bit Android telefonların %95+'ı |
-| **`UlgenTube-v2.3.0-armeabi-v7a.apk`** | Eski 32-bit ARM Android cihazlar |
-| **`UlgenTube-v2.3.0-x86_64.apk`** | Emülatörler & 64-bit Intel/AMD tabletler |
-| **`UlgenTube-v2.3.0-x86.apk`** | 32-bit x86 emülatör & eski cihazlar |
-| **`UlgenTube-v2.3.0-universal.apk`** | Tüm mimariler tek pakette |
+| **`UlgenTube-v2.3.1-arm64-v8a.apk`** *(Önerilen)* | Modern 64-bit Android telefonların %95+'ı |
+| **`UlgenTube-v2.3.1-armeabi-v7a.apk`** | Eski 32-bit ARM Android cihazlar |
+| **`UlgenTube-v2.3.1-x86_64.apk`** | Emülatörler & 64-bit Intel/AMD tabletler |
+| **`UlgenTube-v2.3.1-x86.apk`** | 32-bit x86 emülatör & eski cihazlar |
+| **`UlgenTube-v2.3.1-universal.apk`** | Tüm mimariler tek pakette |
 
 ---
 

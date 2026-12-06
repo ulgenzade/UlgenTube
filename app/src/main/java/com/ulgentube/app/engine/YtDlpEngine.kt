@@ -52,7 +52,19 @@ class YtDlpEngine(
         val safeUrl = UrlSanitizer.extractFirstValidUrl(url)
             ?: throw IllegalArgumentException("Geçerli ve güvenli bir bağlantı bulunamadı.")
 
-        val cookieFile = if (useCookies) cookieRepository?.getCookieFile() else null
+        val cookieFile = if (useCookies) {
+            if (platform == PlatformType.YOUTUBE) {
+                if (cookieRepository?.hasYouTubeAuthCookies() == true) {
+                    cookieRepository.getCookieFile()
+                } else {
+                    null
+                }
+            } else {
+                cookieRepository?.getCookieFile()
+            }
+        } else {
+            null
+        }
 
         val request = YoutubeDLRequest(safeUrl).apply {
             addOption("--no-playlist")
@@ -239,7 +251,19 @@ class YtDlpEngine(
             settings.maxDownloadSpeedKbps > 0 -> settings.maxDownloadSpeedKbps
             else -> 0
         }
-        val activeCookieFile = if (settings.cookiesEnabled) cookieRepository?.getCookieFile() else null
+        val activeCookieFile = if (settings.cookiesEnabled) {
+            if (task.platform == PlatformType.YOUTUBE) {
+                if (cookieRepository?.hasYouTubeAuthCookies() == true) {
+                    cookieRepository.getCookieFile()
+                } else {
+                    null
+                }
+            } else {
+                cookieRepository?.getCookieFile()
+            }
+        } else {
+            null
+        }
         val resolvedPoToken = poToken?.takeIf { it.isNotBlank() }
             ?: if (settings.poTokenEnabled) settings.cachedPoToken else null
         val resolvedVisitorData = visitorData?.takeIf { it.isNotBlank() }
@@ -594,9 +618,9 @@ class YtDlpEngine(
         visitorData: String?
     ): String {
         val base = if (hasCookies) {
-            "youtube:player_client=tv,web_safari,mweb,web;skip=translated_subs"
+            "youtube:player_client=mweb,web_safari,android;skip=translated_subs"
         } else {
-            "youtube:player_client=android,ios,tv;skip=translated_subs"
+            "youtube:player_client=android,ios;skip=translated_subs"
         }
         val sb = StringBuilder(base)
         val safePo = poToken?.trim()?.takeIf { it.isNotBlank() && SAFE_EXTRACTOR_ARG_TOKEN_REGEX.matches(it) }

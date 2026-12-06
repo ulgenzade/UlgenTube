@@ -2,6 +2,43 @@
 
 Bu projedeki tüm önemli değişiklikler bu dosyada belgelenir.
 
+## [2.3.1] - 2026-12-06
+
+### Düzeltmeler
+- **YouTube `The page needs to be reloaded.` Hatası Düzeltildi**: Varsayılan ayarlarla yapılan YouTube indirmelerinin doğrudan hızlı Innertube + `MediaMuxer` motorunu kullanması sağlandı; yedek motor başarısız olduğunda otomatik taze akış yedeği eklendi.
+- **360p Kalite Kısıtı Giderildi**: Instagram veya başka platformlarda açılan tarayıcı oturum çerezlerinin YouTube kalite listesini 360p'ye düşürmesi engellendi; 720p, 1080p ve üzeri tüm çözünürlükler sorunsuz seçilip indirilebiliyor.
+- **Akış Yenileme & Kararlılık**: Süresi dolan veya reddedilen YouTube video/ses akışları için otomatik URL tazeleme eklendi.
+
+---
+
+## [2.3.0] - 2026-12-01
+
+### Yeni Özellikler
+- **Uygulama İçi Güncelleyici**: Açılışta sessiz ve Ayarlar > Hakkında üzerinden tek tıkla GitHub Releases kontrolü; cihaz mimarisine uygun APK'yı uygulama içinden indirip kurma veya GitHub sayfasını açma seçeneği.
+- **Uygulama İmzalandı**: Yayın paketleri kalıcı release imzasıyla imzalandı.
+
+### İyileştirmeler & Düzeltmeler
+- **Instagram Çoklu Medya & Oturumlu İndirme**: 20 slayta kadar carousel galerilerdeki tüm fotoğraf ve videoların eksiksiz listelenmesi ve oturumlu gönderi çözümü iyileştirildi.
+- **TikTok Çoklu Fotoğraf Slaytları**: Slayt gönderilerindeki tüm fotoğraflar indirilebiliyor.
+- **Material 3 Arayüz & Animasyon Yenilemesi**: Ekran geçişleri, listeler, mini oynatıcı ve ilerleme çubukları sade Material 3 tasarımıyla akıcı hale getirildi; dar ekranlarda sığmayan yazılar düzeltildi.
+
+---
+
+## [2.2.1] - 2026-11-29
+
+### Düzeltmeler
+- **Reddit `v.redd.it` Sesli Video Düzeltmesi**: API IP engeline takılmadan doğrudan `DASHPlaylist.mpd` ve aralık yoklaması üzerinden ses + görüntü birleştirme eklendi.
+
+---
+
+## [2.2.0] - 2026-11-26
+
+### Yeni Özellikler
+- **Çevrimdışı Evrensel Format Dönüştürücü**: Görsel (`JPG ↔ PNG ↔ WEBP ↔ BMP ↔ GIF`), Video (`MP4 ↔ MKV ↔ WEBM ↔ MOV ↔ AVI ↔ TS`) ve Ses (`MP3 ↔ M4A ↔ AAC ↔ FLAC ↔ WAV ↔ OPUS ↔ OGG`) dönüştürme araçları eklendi.
+- **Redgifs HD MP4, Kırpma & En-Boy Oranı Düzeltmeleri**: Tarayıcı, paylaşım popup'ı, kilit ekranı ve arka plan kararlılık iyileştirmeleri tamamlandı.
+
+---
+
 ## [2.1.0] - 2026-11-22
 
 ### Yeni Özellikler

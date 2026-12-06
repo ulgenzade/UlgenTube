@@ -7,6 +7,7 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.util.Locale
 
 /**
  * Kullanıcı tarafından içe aktarılan Netscape formatındaki `cookies.txt` dosyasını
@@ -35,6 +36,26 @@ class CookieRepository(private val context: Context) {
     fun getCookieFile(): File? {
         val file = storedCookieFile
         return if (file.exists() && file.isFile && file.length() > 0L) file else null
+    }
+
+    /**
+     * Kayıtlı çerez dosyasında belirtilen domainlerden herhangi biri için geçerli (süresi dolmamış)
+     * en az bir çerez bulunup bulunmadığını döndürür.
+     */
+    fun hasCookiesForDomain(vararg domains: String): Boolean {
+        val file = getCookieFile() ?: return false
+        val content = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: return false
+        return hasCookiesForDomain(content, *domains)
+    }
+
+    /**
+     * Kayıtlı çerez dosyasında YouTube veya Google oturumuyla ilişkili geçerli bir kimlik çerezi
+     * bulunup bulunmadığını döndürür. Anonim çerezler veya başka platform çerezleri için `false` döner.
+     */
+    fun hasYouTubeAuthCookies(): Boolean {
+        val file = getCookieFile() ?: return false
+        val content = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: return false
+        return hasYouTubeAuthCookies(content)
     }
 
     /**
@@ -220,5 +241,84 @@ class CookieRepository(private val context: Context) {
         private const val COOKIES_DIR_NAME = "cookies"
         private const val COOKIE_FILE_NAME = "cookies.txt"
         private const val MAX_COOKIE_FILE_BYTES = 2 * 1024 * 1024 // 2 MB
+
+        private val YOUTUBE_AUTH_COOKIE_NAMES = setOf(
+            "SID",
+            "HSID",
+            "SSID",
+            "APISID",
+            "SAPISID",
+            "__Secure-1PSID",
+            "__Secure-3PSID",
+            "__Secure-1PAPISID",
+            "__Secure-3PAPISID",
+            "LOGIN_INFO"
+        )
+
+        internal fun hasCookiesForDomain(
+            content: String,
+            vararg domains: String,
+            nowEpochSeconds: Long = System.currentTimeMillis() / 1000L
+        ): Boolean {
+            if (domains.isEmpty() || content.isBlank()) return false
+            val targets = domains
+                .map { it.trim().lowercase(Locale.ROOT).removePrefix(".") }
+                .filter { it.isNotEmpty() }
+            if (targets.isEmpty()) return false
+
+            return parseValidCookieLines(content, nowEpochSeconds).any { (cookieDomain, _) ->
+                targets.any { target ->
+                    cookieDomain == target || cookieDomain.endsWith(".$target")
+                }
+            }
+        }
+
+        internal fun hasYouTubeAuthCookies(
+            content: String,
+            nowEpochSeconds: Long = System.currentTimeMillis() / 1000L
+        ): Boolean {
+            if (content.isBlank()) return false
+            return parseValidCookieLines(content, nowEpochSeconds).any { (cookieDomain, cookieName) ->
+                val isYouTubeOrGoogle = cookieDomain == "youtube.com" ||
+                    cookieDomain.endsWith(".youtube.com") ||
+                    cookieDomain == "google.com" ||
+                    cookieDomain.endsWith(".google.com")
+                isYouTubeOrGoogle && cookieName in YOUTUBE_AUTH_COOKIE_NAMES
+            }
+        }
+
+        private fun parseValidCookieLines(
+            content: String,
+            nowEpochSeconds: Long
+        ): Sequence<Pair<String, String>> = sequence {
+            content.lineSequence().forEach { rawLine ->
+                val line = rawLine.trim()
+                if (line.isEmpty()) return@forEach
+
+                val normalized = when {
+                    line.startsWith("#HttpOnly_", ignoreCase = true) ->
+                        line.substring("#HttpOnly_".length)
+                    line.startsWith("#") -> return@forEach
+                    else -> line
+                }
+
+                val fields = normalized.split('\t')
+                if (fields.size < 7) return@forEach
+
+                val cookieDomain = fields[0].trim().lowercase(Locale.ROOT).removePrefix(".")
+                val expiry = fields[4].trim().toLongOrNull()
+                val cookieName = fields[5].trim()
+                val cookieValue = fields[6].trim()
+
+                if (cookieDomain.isBlank() || cookieName.isBlank() || cookieValue.isBlank()) {
+                    return@forEach
+                }
+                if (expiry != null && expiry > 0L && expiry < nowEpochSeconds) {
+                    return@forEach
+                }
+
+                yield(cookieDomain to cookieName)
+            }
+        }
     }
 }

@@ -580,11 +580,16 @@ class DownloadRepository(
                         freshMedia.audioFormats.firstOrNull { !it.directUrl.isNullOrBlank() }?.directUrl
                     else -> {
                         val videoCandidates = freshMedia.videoFormats.filter { !it.directUrl.isNullOrBlank() }
-                        val targetHeight = Regex("""(\d{3,4})""")
-                            .find(settings.defaultVideoQuality)
+                        val targetHeight = Regex("""(\d{3,4})\s*p""", RegexOption.IGNORE_CASE)
+                            .find(task.formatLabel)
                             ?.groupValues
                             ?.getOrNull(1)
                             ?.toIntOrNull()
+                            ?: Regex("""(\d{3,4})""")
+                                .find(settings.defaultVideoQuality)
+                                ?.groupValues
+                                ?.getOrNull(1)
+                                ?.toIntOrNull()
                         val selectedFormat = if (targetHeight != null) {
                             videoCandidates
                                 .filter { it.resolutionHeight in 1..targetHeight }
@@ -602,9 +607,7 @@ class DownloadRepository(
             }
 
             val requiresYtDlpPostProcessing = settings.sponsorBlockEnabled ||
-                settings.embedChapters ||
-                settings.embedThumbnail ||
-                (resolvedTask.embedSubtitles && !resolvedTask.subtitleLang.isNullOrBlank())
+                !resolvedTask.subtitleLang.isNullOrBlank()
 
             val isYouTubeDirect = resolvedTask.platform == PlatformType.YOUTUBE &&
                 !resolvedTask.directUrl.isNullOrBlank() &&
@@ -831,31 +834,92 @@ class DownloadRepository(
                     }
                 }
             } else {
-                val ytTask = if (task.platform == PlatformType.YOUTUBE ||
-                    task.directUrl?.contains(YouTubeInnertubeEngine.DUAL_STREAM_SEPARATOR) == true
+                val ytTask = if (resolvedTask.platform == PlatformType.YOUTUBE ||
+                    resolvedTask.directUrl?.contains(YouTubeInnertubeEngine.DUAL_STREAM_SEPARATOR) == true
                 ) {
-                    task.copy(directUrl = null)
+                    resolvedTask.copy(directUrl = null)
                 } else {
-                    task
+                    resolvedTask
                 }
-                ytDlpEngine.download(
-                    task = ytTask,
-                    outputDir = tempDir,
-                    settings = settings,
-                    poToken = poTokenPair?.poToken,
-                    visitorData = poTokenPair?.visitorData,
-                    maxSpeedKbps = maxSpeedKbps
-                ) { progress, etaSeconds, speedText ->
-                    val status = if (progress >= 99.5f) {
-                        DownloadStatus.MERGING
-                    } else {
-                        DownloadStatus.DOWNLOADING
+                val canFallbackYouTubeDirect = resolvedTask.platform == PlatformType.YOUTUBE &&
+                    !resolvedTask.directUrl.isNullOrBlank() &&
+                    youTubeInnertubeEngine != null
+
+                if (canFallbackYouTubeDirect) {
+                    val ytAttempt = runCatching {
+                        ytDlpEngine.download(
+                            task = ytTask,
+                            outputDir = tempDir,
+                            settings = settings,
+                            poToken = poTokenPair?.poToken,
+                            visitorData = poTokenPair?.visitorData,
+                            maxSpeedKbps = maxSpeedKbps
+                        ) { progress, etaSeconds, speedText ->
+                            val status = if (progress >= 99.5f) {
+                                DownloadStatus.MERGING
+                            } else {
+                                DownloadStatus.DOWNLOADING
+                            }
+                            onProgressUpdate(progress, speedText, status)
+                            val now = System.currentTimeMillis()
+                            if (now - lastDbWriteTime >= PROGRESS_DB_THROTTLE_MS || progress >= 99.5f) {
+                                lastDbWriteTime = now
+                                updateProgressNonBlocking(task.id, progress, speedText, etaSeconds, status)
+                            }
+                        }
                     }
-                    onProgressUpdate(progress, speedText, status)
-                    val now = System.currentTimeMillis()
-                    if (now - lastDbWriteTime >= PROGRESS_DB_THROTTLE_MS || progress >= 99.5f) {
-                        lastDbWriteTime = now
-                        updateProgressNonBlocking(task.id, progress, speedText, etaSeconds, status)
+                    if (ytAttempt.isSuccess) {
+                        ytAttempt.getOrThrow()
+                    } else {
+                        val ytErr = ytAttempt.exceptionOrNull()
+                        if (ytErr is kotlinx.coroutines.CancellationException) {
+                            throw ytErr
+                        }
+                        com.ulgentube.app.util.DiagnosticLogManager.recordError(
+                            tag = "YtDlpFallbackToInnertube",
+                            summary = "yt-dlp başarısız, YouTubeInnertube direct yedeğine geçildi",
+                            throwable = ytErr,
+                            metadata = mapOf(
+                                "url" to task.url,
+                                "format" to task.formatLabel,
+                                "subtitle" to task.subtitleLang
+                            )
+                        )
+                        tempDir.listFiles()?.forEach { runCatching { it.delete() } }
+                        youTubeInnertubeEngine!!.downloadYouTubeDirect(
+                            task = resolvedTask,
+                            tempDir = tempDir,
+                            parallelConnections = parallelConns,
+                            maxSpeedBytesPerSec = maxSpeedBytesPerSec
+                        ) { progress, speedText, status ->
+                            onProgressUpdate(progress, speedText, status)
+                            val now = System.currentTimeMillis()
+                            if (now - lastDbWriteTime >= PROGRESS_DB_THROTTLE_MS || progress >= 95f) {
+                                lastDbWriteTime = now
+                                updateProgressNonBlocking(task.id, progress, speedText, null, status)
+                            }
+                        }
+                    }
+                } else {
+                    ytDlpEngine.download(
+                        task = ytTask,
+                        outputDir = tempDir,
+                        settings = settings,
+                        poToken = poTokenPair?.poToken,
+                        visitorData = poTokenPair?.visitorData,
+                        maxSpeedKbps = maxSpeedKbps
+                    ) { progress, etaSeconds, speedText ->
+                        val status = if (progress >= 99.5f) {
+                            DownloadStatus.MERGING
+                        } else {
+                            DownloadStatus.DOWNLOADING
+                        }
+                        onProgressUpdate(progress, speedText, status)
+                        val now = System.currentTimeMillis()
+                        if (now - lastDbWriteTime >= PROGRESS_DB_THROTTLE_MS || progress >= 99.5f) {
+                            lastDbWriteTime = now
+                            updateProgressNonBlocking(task.id, progress, speedText, etaSeconds, status)
+                        }
                     }
                 }
             }

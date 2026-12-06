@@ -208,14 +208,15 @@ class HybridMediaExtractor(
     }
 
     /**
-     * YouTube için çerez etkin ve kayıtlıysa önce oturumlu akışları (`itag 356` vb.) yakalamak için
-     * `yt-dlp` dener, aksi halde önce hızlı Innertube (`IOS_PRODUCER`/`IOS`/`ANDROID`) motorunu
-     * çalıştırır; başarısız olursa diğer motora otomatik düşer.
+     * YouTube için her zaman önce hızlı Innertube (`IOS_PRODUCER`/`IOS`/`ANDROID`) motorunu
+     * çalıştırır; böylece başka platform çerezleri veya yt-dlp istemci hataları tüm çözünürlüklerin
+     * (720p/1080p/4K) listelenmesini engellemez. Yalnızca Innertube başarısız olursa (ör. yaş/üyelik
+     * kısıtı) geçerli YouTube oturum çerezleriyle `yt-dlp` yedeğine düşer.
      */
     private suspend fun analyzeYouTubeFast(url: String): ExtractedMedia {
         val settings = settingsRepository?.getCurrentSettings()
-        val useCookies = settings?.cookiesEnabled == true &&
-            cookieRepository?.hasCookies() == true
+        val hasYouTubeAuthCookies = settings?.cookiesEnabled == true &&
+            cookieRepository?.hasYouTubeAuthCookies() == true
 
         val poPair = if (settings?.poTokenEnabled == true) {
             runCatching { poTokenProvider?.getOrFetchPoToken() }.getOrNull()
@@ -228,44 +229,37 @@ class HybridMediaExtractor(
         var ytError: Throwable? = null
         var innertubeError: Throwable? = null
 
-        if (useCookies) {
-            val ytResult = runCatching {
-                ytDlpEngine.fetchMediaInfo(
+        val innertubeResult = youTubeInnertubeEngine?.let { engine ->
+            runCatching {
+                engine.fetchVideoInfo(
                     url = url,
-                    platform = PlatformType.YOUTUBE,
-                    useCookies = true,
                     poToken = poToken,
                     visitorData = visitorData
                 )
             }
-            if (ytResult.isSuccess) return ytResult.getOrThrow()
-            ytError = ytResult.exceptionOrNull()
+        }
+        val innertubeMedia = innertubeResult?.getOrNull()
+        if (innertubeMedia != null &&
+            (innertubeMedia.videoFormats.isNotEmpty() || innertubeMedia.audioFormats.isNotEmpty())
+        ) {
+            return innertubeMedia
+        }
+        innertubeError = innertubeResult?.exceptionOrNull()
 
-            val innertubeResult = youTubeInnertubeEngine?.let { engine ->
-                runCatching {
-                    engine.fetchVideoInfo(
-                        url = url,
-                        poToken = poToken,
-                        visitorData = visitorData
-                    )
-                }
-            }
-            if (innertubeResult != null && innertubeResult.isSuccess) return innertubeResult.getOrThrow()
-            innertubeError = innertubeResult?.exceptionOrNull()
-        } else {
-            val innertubeResult = youTubeInnertubeEngine?.let { engine ->
-                runCatching {
-                    engine.fetchVideoInfo(
-                        url = url,
-                        poToken = poToken,
-                        visitorData = visitorData
-                    )
-                }
-            }
-            if (innertubeResult != null && innertubeResult.isSuccess) return innertubeResult.getOrThrow()
-            innertubeError = innertubeResult?.exceptionOrNull()
+        val ytAuthResult = runCatching {
+            ytDlpEngine.fetchMediaInfo(
+                url = url,
+                platform = PlatformType.YOUTUBE,
+                useCookies = hasYouTubeAuthCookies,
+                poToken = poToken,
+                visitorData = visitorData
+            )
+        }
+        if (ytAuthResult.isSuccess) return ytAuthResult.getOrThrow()
+        ytError = ytAuthResult.exceptionOrNull()
 
-            val ytResult = runCatching {
+        if (hasYouTubeAuthCookies) {
+            val ytAnonResult = runCatching {
                 ytDlpEngine.fetchMediaInfo(
                     url = url,
                     platform = PlatformType.YOUTUBE,
@@ -274,8 +268,8 @@ class HybridMediaExtractor(
                     visitorData = visitorData
                 )
             }
-            if (ytResult.isSuccess) return ytResult.getOrThrow()
-            ytError = ytResult.exceptionOrNull()
+            if (ytAnonResult.isSuccess) return ytAnonResult.getOrThrow()
+            ytError = ytAnonResult.exceptionOrNull()
         }
 
         val err = ytError ?: innertubeError
