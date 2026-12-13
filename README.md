@@ -40,21 +40,22 @@ Hazır imzalı APK paketlerini [**GitHub Releases**](https://github.com/ulgenzad
 ### İndirme & Motor
 - **Hızlı YouTube Innertube + Yerel `MediaMuxer` Motoru**: 4K (`2160p`), 2K (`1440p`), `1080p60`, `HDR / 10-bit` (`AV1`, `VP9`, `H.264`) akışları ~0.4 saniyede çözümler, 25 GB'a kadar çok bağlantılı HTTP 206 Range ile indirir ve Android 10–15+ (`targetSdk 35`) SELinux kısıtına takılmadan yerel `MediaMuxer` ile kayıpsız birleştirir.
 - **YouTube Music Albüm & Hızlı Playlist İndirme**: `music.youtube.com/browse/MPREb_...` albüm paylaşım linkleri, `OLAK5uy_` albüm listeleri ve `PL...` oynatma listelerini `WEB_REMIX` üzerinden ~0.4 saniyede çözüp tüm parçaları yüksek hızda indirir.
-- **Instagram 4 Katmanlı Motor + Oturumlu Carousel & Hikaye**: Reels, gönderi, 20 slayta kadar çoklu carousel galeriler, hikaye (`/stories/`), öne çıkanlar ve profil fotoğrafları için oturumlu Resmi Media API + GraphQL + oturumlu WebView Sniffer + `yt-dlp`.
+- **Instagram Hesap Güvenli Hibrit Motor**: Reels, gönderi, 20 slayta kadar çoklu carousel galeriler, hikaye (`/stories/`), öne çıkanlar ve profil fotoğrafları için herkese açık hızlı çıkarıcı + tek oturumlu `yt-dlp` akışı; yalnızca oturum yokken anonim WebView Sniffer yedeği çalışır.
 - **Uygulama İçi Güncelleyici (GitHub Releases)**: Açılışta sessiz ve Ayarlar > Hakkında üzerinden tek tıkla sürüm kontrolü; cihaz mimarisine uygun APK'yı uygulama içinden indirip kurma veya GitHub Releases sayfasında görüntüleme.
 - **Reddit & 18+ (NSFW) Redgifs HD MP4 Desteği**: Sesli `v.redd.it` videoları, galeriler, crosspost gönderiler, `over18=1` desteği ve Redgifs v2 HD MP4 doğrudan çıkarıcı.
 - **Altyazı (`.vtt`/`.srt`) & Akıllı Hafıza**: YouTube altyazılarını indirip dahili oynatıcıda otomatik tanır; son seçilen kalite ve ses dilini hatırlar; aynı dosya varsa *"İçeriği Göster / Yine de İndir"* uyarısı verir.
 - **Duraklat / Devam Et & Çoklu Seçim**: Aktif indirmelerde tekil/toplu duraklat-devam et, uzun basarak çoklu seçim (Özel Kasaya Taşı / Toplu Sil), hız limiti, zamanlanmış indirme ve canlı depolama çubuğu.
 
 ### Oynatıcı, Stüdyo & Gizlilik
-- **Dahili YouTube Tarzı Video Oynatıcı (Media3 / ExoPlayer)**: Android PiP (Resim İçinde Resim), CC altyazı seçici, kalite/hız/en-boy kontrolleri, çift dokunma atlama, kaldığın yerden devam ve indirmeden canlı önizleme (`▶`).
+- **Gece Mavisi & Turkuaz Nane Tasarım Dili**: Yenilenen arayüz, akıcı sekme/ekran geçiş animasyonları ve Android 17+ edge-to-edge gezinme çubuğu uyumu.
+- **Yenilenen Video Oynatıcı (Media3 / ExoPlayer)**: Android PiP (Resim İçinde Resim), kompakt üst kontrol çubuğu, CC altyazı seçici, kalite/hız/en-boy kontrolleri, çift dokunma atlama, kaldığın yerden devam ve indirmeden canlı önizleme (`▶`).
 - **Mini Müzik Çalar & Ekolayzır**: Kuyruk yönetimi, sonraki/önceki, karıştır/tekrarla, arka planda video sesi çalma, 5 bantlı Ekolayzır/BassBoost ve senkronize LRC şarkı sözleri.
-- **Çevrimdışı Evrensel Format Dönüştürücü & FFmpeg Stüdyo Pro (11 Araç)**:
+- **Yenilenen Medya Stüdyosu & Çevrimdışı Format Dönüştürücü (11 Araç)**:
   - **Görsel Dönüştürücü:** `JPG ↔ PNG ↔ WEBP ↔ BMP ↔ GIF` (Android yerleşik Bitmap motoru ile anında + FFmpeg yedeği, kalite ayarı)
   - **Video Dönüştürücü:** `MP4 ↔ MKV ↔ WEBM ↔ MOV ↔ AVI ↔ TS` (kayıpsız hızlı `-c copy` remux + otomatik uyumlu re-encode)
   - **Ses Dönüştürücü:** `MP3 ↔ M4A ↔ AAC ↔ FLAC ↔ WAV ↔ OPUS ↔ OGG` + tek tıkla Zil Sesi kaydetme
-  - **Diğer Stüdyo Araçları:** WhatsApp/Discord sıkıştırma, çözünürlük düşürme, GIF/WebP oluşturma, sesi kaldır, hızlandır/yavaşlat, video kırp, video birleştir, 9:16 / 1:1 / 16:9 en-boy kırpma (hem indirilenlerden hem telefon galerisinden video/fotoğraf/ses seçimi).
-- **Özel Kasa & Uygulama Kilidi**: SHA-256 tuzlu PIN + biyometrik/cihaz kilidi ve `.nomedia` korumalı gizli kasa.
+  - **Diğer Stüdyo Araçları:** Dahili oynatma & tam ekran önizleme, WhatsApp/Discord sıkıştırma, çözünürlük düşürme, GIF/WebP oluşturma, sesi kaldır, hızlandır/yavaşlat, video kırp, video birleştir, 9:16 / 1:1 / 16:9 en-boy kırpma (hem indirilenlerden hem telefon galerisinden video/fotoğraf/ses seçimi).
+- **Tam Ekran Özel Kasa & Çok Adımlı PIN Sistemi**: `PBKDF2WithHmacSHA256` tuzlu 4 haneli PIN (2 adımlı oluşturma/onaylama, 3 adımlı mevcut PIN doğrulamalı değiştirme), biyometrik/cihaz kilidi doğrulaması, `.nomedia` korumalı gizli kasa, İndirmelerim/Ayarlar'dan hızlı erişim, toplu medya ekleme/çıkarma ve uygulama arka plana alındığında otomatik kilitleme.
 - **Dahili Tarayıcı & Uygulama İçi Hesap Girişi**: Reklam/yönlendirme korumalı tarayıcı sniffer'ı ve Instagram, YouTube, X, TikTok, Reddit için tam ekran yerel çerez oturumu.
 - **5 Kategorili Ayarlar & Hata Teşhis Günlüğü**: Sadeleştirilmiş alt sayfalar, JSON yedekleme/geri yükleme ve hassas verileri maskeleyen tek tıkla kopyalanabilir/paylaşılabilir `.txt` teşhis raporu.
 

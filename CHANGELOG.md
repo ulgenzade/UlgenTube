@@ -2,6 +2,21 @@
 
 Bu projedeki tüm önemli değişiklikler bu dosyada belgelenir.
 
+## [2.3.3] - 2026-12-13
+
+### Yeni Özellikler & Arayüz Yenilemesi
+- **Gece Mavisi & Turkuaz Nane Arayüzü**: Tüm ana ekranlar, sekme geçiş animasyonları, açılır pencereler ve ses bitrate/kalite etiketleri yenilendi; Android 17+ edge-to-edge alt gezinme çubuğu çakışmaları giderildi.
+- **Tam Ekran Özel Kasa & Çok Adımlı PIN Sistemi**: İndirmelerim üst çubuğu ve Ayarlar üzerinden erişilebilen tam ekran Özel Kasa ekranı eklendi; 2 adımlı PIN oluşturma/onaylama, mevcut PIN veya biyometri doğrulamalı 3 adımlı PIN değiştirme, PIN kaldırma doğrulaması, kasaya toplu medya ekleme/çıkarma ve uygulama arka plana alındığında otomatik kilitleme desteği getirildi.
+- **Yenilenen Medya Stüdyosu & Video Oynatıcı**: Medya Stüdyosu içerik önizleme/tam ekran açma ve alt buton yerleşimiyle baştan tasarlandı; Video Oynatıcı üst kontrol paneli kompaktlaştırılıp medya başlığı görünür hale getirildi.
+
+### Düzeltmeler & Güvenlik İyileştirmeleri
+- **Play Protect Uyumluluğu**: Açılışta arka planda otomatik `yt-dlp` güncelleme tetiklemesi kaldırılarak Play Protect sezgisel uyarısı giderildi (`yt-dlp` güncellemesi Ayarlar'dan isteğe bağlı manuel olarak yapılabilir).
+- **FFmpeg `libc++_shared.so` & Müzik İndirme Düzeltmesi**: `LocalFfmpegProcessor` için `LD_LIBRARY_PATH` ve otomatik `FFmpeg.init()` yapılandırması eklenerek FFmpeg birleştirme/dönüştürme hataları çözüldü.
+- **Hesap Güvenli Instagram Çıkarıcı**: Oturum açıkken gizli WebView açılması kaldırılarak tek oturumlu `yt-dlp` + anonim önizleme akışına geçildi.
+- **Güvenlik & Sızıntı Sertleştirmesi**: Bellek/coroutine/WebView yaşam döngüsü iyileştirmeleri, Ayarlar sadeleştirmesi ve birim test kapsamı (`SecurityFixesTest`, `YtDlpAutoUpdatePolicyTest`, `WebViewMediaSnifferTest`) genişletildi.
+
+---
+
 ## [2.3.2] - 2026-12-06
 
 ### Düzeltmeler & İyileştirmeler
