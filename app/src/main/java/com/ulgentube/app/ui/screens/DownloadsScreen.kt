@@ -14,10 +14,13 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +36,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
@@ -43,11 +48,13 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -89,10 +96,12 @@ import com.ulgentube.app.domain.model.FfmpegStudioOptions
 import com.ulgentube.app.domain.model.MediaCategory
 import com.ulgentube.app.domain.model.PlatformType
 import com.ulgentube.app.player.MiniPlayerState
-import com.ulgentube.app.ui.components.AppLockOverlay
 import com.ulgentube.app.ui.components.DownloadItemCard
 import com.ulgentube.app.ui.components.FfmpegStudioProSheet
+import com.ulgentube.app.ui.components.TaskThumbnailImage
+import com.ulgentube.app.ui.components.bounceClick
 import com.ulgentube.app.ui.theme.AmberWarning
+import com.ulgentube.app.util.FormatUtils
 import com.ulgentube.app.util.MediaUriHelper
 import java.util.Locale
 
@@ -102,8 +111,7 @@ private enum class DownloadFilter(val label: String) {
     VIDEO("Video"),
     AUDIO("Müzik"),
     IMAGE("Görsel"),
-    FAVORITES("Favoriler"),
-    VAULT("Özel Kasa")
+    FAVORITES("Favoriler")
 }
 
 private enum class DownloadSort(val label: String) {
@@ -129,18 +137,17 @@ fun DownloadsScreen(
     onPlayAudioQueue: (List<DownloadTask>) -> Unit = {},
     onToggleFavorite: (String) -> Unit = {},
     onToggleVault: (String) -> Unit = {},
+    onOpenVault: () -> Unit = {},
     onPause: ((String) -> Unit)? = null,
     onPauseAll: (() -> Unit)? = null,
     onResumeAll: (() -> Unit)? = null,
-    isVaultUnlocked: Boolean = false,
-    onUnlockVault: () -> Unit = {},
-    onLockVault: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     var selectedFilter by rememberSaveable { mutableStateOf(DownloadFilter.ALL) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedSort by rememberSaveable { mutableStateOf(DownloadSort.NEWEST) }
+    var isGridView by rememberSaveable { mutableStateOf(false) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
 
     var pendingDeleteTaskId by remember { mutableStateOf<String?>(null) }
@@ -148,7 +155,6 @@ fun DownloadsScreen(
     var showBatchDeleteConfirm by remember { mutableStateOf(false) }
     val isSelectionMode = selectedTaskIds.isNotEmpty()
     var studioProTask by remember { mutableStateOf<DownloadTask?>(null) }
-    var showVaultLockOverlay by remember { mutableStateOf(false) }
 
     val galleryMediaPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -210,7 +216,9 @@ fun DownloadsScreen(
         }
     }
 
-    val filteredDownloads = remember(downloads, selectedFilter, searchQuery, selectedSort, isVaultUnlocked) {
+    val vaultCount = remember(downloads) { downloads.count { it.isInVault } }
+
+    val filteredDownloads = remember(downloads, selectedFilter, searchQuery, selectedSort) {
         val byCategory = when (selectedFilter) {
             DownloadFilter.ALL -> downloads.filter { !it.isInVault }
             DownloadFilter.ACTIVE -> downloads.filter {
@@ -225,7 +233,6 @@ fun DownloadsScreen(
             DownloadFilter.AUDIO -> downloads.filter { !it.isInVault && it.category == MediaCategory.AUDIO }
             DownloadFilter.IMAGE -> downloads.filter { !it.isInVault && it.category == MediaCategory.IMAGE }
             DownloadFilter.FAVORITES -> downloads.filter { !it.isInVault && it.isFavorite }
-            DownloadFilter.VAULT -> if (isVaultUnlocked) downloads.filter { it.isInVault } else emptyList()
         }
 
         val query = searchQuery.trim().lowercase(Locale.getDefault())
@@ -504,11 +511,12 @@ fun DownloadsScreen(
                             galleryMediaPicker.launch(arrayOf("video/*", "image/*", "audio/*"))
                         }
                     },
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                    modifier = Modifier.bounceClick(pressedScale = 0.94f),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -522,18 +530,84 @@ fun DownloadsScreen(
                             Icon(
                                 imageVector = Icons.Rounded.AutoFixHigh,
                                 contentDescription = "Stüdyo ve Format Dönüştürücü",
-                                tint = MaterialTheme.colorScheme.onSurface,
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
                         Text(
                             text = "Stüdyo",
                             style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+
+                // Özel Kasa Giriş Butonu
+                Surface(
+                    onClick = onOpenVault,
+                    modifier = Modifier.bounceClick(pressedScale = 0.94f),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = "Özel Kasa",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = if (vaultCount > 0) "Kasa ($vaultCount)" else "Kasa",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             softWrap = false
                         )
+                    }
+                }
+
+                // Liste / 2 Sütunlu Galeri Görünüm Değiştirici
+                Surface(
+                    onClick = { isGridView = !isGridView },
+                    modifier = Modifier
+                        .size(36.dp)
+                        .bounceClick(pressedScale = 0.90f),
+                    shape = CircleShape,
+                    color = if (isGridView) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        AnimatedContent(
+                            targetState = isGridView,
+                            transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(110)) },
+                            label = "downloads_view_toggle_icon"
+                        ) { gridActive ->
+                            Icon(
+                                imageVector = if (gridActive) {
+                                    Icons.Rounded.ViewAgenda
+                                } else {
+                                    Icons.Rounded.GridView
+                                },
+                                contentDescription = if (gridActive) "Liste Görünümü" else "Galeri Görünümü",
+                                tint = if (gridActive) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
 
@@ -567,9 +641,8 @@ fun DownloadsScreen(
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp),
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainer
             ) {
                 Row(
                     modifier = Modifier
@@ -629,10 +702,11 @@ fun DownloadsScreen(
             Box {
                 Surface(
                     onClick = { sortMenuExpanded = true },
-                    modifier = Modifier.height(48.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+                    modifier = Modifier
+                        .height(48.dp)
+                        .bounceClick(pressedScale = 0.94f),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainer
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp),
@@ -699,13 +773,8 @@ fun DownloadsScreen(
                 val isSelected = selectedFilter == filter
                 FilterChip(
                     selected = isSelected,
-                    onClick = {
-                        if (filter == DownloadFilter.VAULT && !isVaultUnlocked) {
-                            showVaultLockOverlay = true
-                        } else {
-                            selectedFilter = filter
-                        }
-                    },
+                    modifier = Modifier.bounceClick(pressedScale = 0.94f),
+                    onClick = { selectedFilter = filter },
                     leadingIcon = when (filter) {
                         DownloadFilter.FAVORITES -> {
                             {
@@ -714,20 +783,6 @@ fun DownloadsScreen(
                                     contentDescription = null,
                                     tint = if (isSelected) MaterialTheme.colorScheme.onPrimary else AmberWarning,
                                     modifier = Modifier.size(15.dp)
-                                )
-                            }
-                        }
-                        DownloadFilter.VAULT -> {
-                            {
-                                Icon(
-                                    imageVector = Icons.Rounded.Lock,
-                                    contentDescription = null,
-                                    tint = if (isSelected) {
-                                        MaterialTheme.colorScheme.onPrimary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.size(14.dp)
                                 )
                             }
                         }
@@ -740,10 +795,10 @@ fun DownloadsScreen(
                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
                         )
                     },
-                    shape = RoundedCornerShape(12.dp),
+                    shape = CircleShape,
                     border = null,
                     colors = FilterChipDefaults.filterChipColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
                         labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         selectedContainerColor = MaterialTheme.colorScheme.primary,
                         selectedLabelColor = MaterialTheme.colorScheme.onPrimary
@@ -787,123 +842,149 @@ fun DownloadsScreen(
             }
         }
 
-        // Özel Kasa açıkken kilit bilgisi & kilitleme çubuğu
-        AnimatedVisibility(
-            visible = selectedFilter == DownloadFilter.VAULT && isVaultUnlocked,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut()
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Spacer(modifier = Modifier.height(12.dp))
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Lock,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = "Özel Kasa Açık",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                        TextButton(
-                            onClick = {
-                                onLockVault()
-                                selectedFilter = DownloadFilter.ALL
-                            },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                            Text("Kasayı Kilitle", style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                }
-            }
-        }
-
         Spacer(modifier = Modifier.height(12.dp))
 
-        if (selectedFilter == DownloadFilter.VAULT && !isVaultUnlocked) {
-            LockedVaultPlaceholder(
-                onUnlockClick = { showVaultLockOverlay = true },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-            )
-        } else if (filteredDownloads.isEmpty()) {
-            EmptyDownloadsPlaceholder(
-                filter = selectedFilter,
-                hasSearchQuery = searchQuery.isNotBlank(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-            )
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                items(
-                    items = filteredDownloads,
-                    key = { it.id }
-                ) { task ->
-                    val isPlayingHere = miniPlayerState.currentTask?.id == task.id &&
-                        miniPlayerState.isPlaying
-                    DownloadItemCard(
-                        task = task,
-                        onCancel = onCancel,
-                        onRetry = onRetry,
-                        onDelete = { pendingDeleteTaskId = it },
-                        onOpen = { openDownloadedFile(context, it) },
-                        onShare = { shareDownloadedFile(context, it) },
-                        onPause = onPause,
-                        isPlayingInMiniPlayer = isPlayingHere,
-                        onPlayAudio = { audioTask -> onPlayAudio(audioTask) },
-                        onPreviewMedia = onPreviewMedia,
-                        onOpenStudio = { videoTask ->
-                            studioProTask = videoTask
-                        },
-                        onToggleFavorite = onToggleFavorite,
-                        onToggleVault = onToggleVault,
-                        isSelectionMode = isSelectionMode,
-                        isSelected = task.id in selectedTaskIds,
-                        onLongPress = { id ->
-                            selectedTaskIds = selectedTaskIds + id
-                        },
-                        onToggleSelect = { id ->
-                            selectedTaskIds = if (id in selectedTaskIds) {
-                                selectedTaskIds - id
-                            } else {
-                                selectedTaskIds + id
-                            }
-                        },
-                        modifier = Modifier.animateItem()
+        val listViewMode = if (filteredDownloads.isEmpty()) 0 else 1
+
+        AnimatedContent(
+            targetState = listViewMode,
+            transitionSpec = {
+                (fadeIn(tween(220)) + scaleIn(initialScale = 0.98f, animationSpec = tween(220))) togetherWith
+                    fadeOut(tween(150))
+            },
+            label = "downloads_list_state",
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+        ) { mode ->
+            when (mode) {
+                0 -> {
+                    EmptyDownloadsPlaceholder(
+                        filter = selectedFilter,
+                        hasSearchQuery = searchQuery.isNotBlank(),
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
 
-                item(key = "downloads_bottom_space") {
-                    Spacer(modifier = Modifier.height(16.dp))
+                else -> {
+                    AnimatedContent(
+                        targetState = isGridView,
+                        transitionSpec = {
+                            (fadeIn(tween(220)) + scaleIn(initialScale = 0.97f, animationSpec = tween(220))) togetherWith
+                                fadeOut(tween(140))
+                        },
+                        label = "downloads_list_or_grid",
+                        modifier = Modifier.fillMaxSize()
+                    ) { gridMode ->
+                        if (gridMode) {
+                            val gridRows = remember(filteredDownloads) {
+                                filteredDownloads.chunked(2)
+                            }
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                items(
+                                    items = gridRows,
+                                    key = { row -> row.joinToString("_") { it.id } }
+                                ) { rowTasks ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .animateItem(),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        rowTasks.forEach { task ->
+                                            val isPlayingHere = miniPlayerState.currentTask?.id == task.id &&
+                                                miniPlayerState.isPlaying
+                                            MediaGalleryGridCard(
+                                                task = task,
+                                                isPlayingInMiniPlayer = isPlayingHere,
+                                                isSelectionMode = isSelectionMode,
+                                                isSelected = task.id in selectedTaskIds,
+                                                onPrimaryClick = {
+                                                    if (isSelectionMode) {
+                                                        selectedTaskIds = if (task.id in selectedTaskIds) {
+                                                            selectedTaskIds - task.id
+                                                        } else {
+                                                            selectedTaskIds + task.id
+                                                        }
+                                                    } else if (task.status == DownloadStatus.COMPLETED) {
+                                                        when (task.category) {
+                                                            MediaCategory.AUDIO -> onPlayAudio(task)
+                                                            MediaCategory.VIDEO, MediaCategory.IMAGE -> onPreviewMedia(task)
+                                                        }
+                                                    } else if (task.status == DownloadStatus.FAILED || task.status == DownloadStatus.CANCELLED) {
+                                                        onRetry(task.id)
+                                                    }
+                                                },
+                                                onLongPress = {
+                                                    selectedTaskIds = selectedTaskIds + task.id
+                                                },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        if (rowTasks.size == 1) {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+
+                                item(key = "downloads_grid_bottom_space") {
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                }
+                            }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                items(
+                                    items = filteredDownloads,
+                                    key = { it.id }
+                                ) { task ->
+                                    val isPlayingHere = miniPlayerState.currentTask?.id == task.id &&
+                                        miniPlayerState.isPlaying
+                                    DownloadItemCard(
+                                        task = task,
+                                        onCancel = onCancel,
+                                        onRetry = onRetry,
+                                        onDelete = { pendingDeleteTaskId = it },
+                                        onOpen = { openDownloadedFile(context, it) },
+                                        onShare = { shareDownloadedFile(context, it) },
+                                        onPause = onPause,
+                                        isPlayingInMiniPlayer = isPlayingHere,
+                                        onPlayAudio = { audioTask -> onPlayAudio(audioTask) },
+                                        onPreviewMedia = onPreviewMedia,
+                                        onOpenStudio = { videoTask ->
+                                            studioProTask = videoTask
+                                        },
+                                        onToggleFavorite = onToggleFavorite,
+                                        onToggleVault = onToggleVault,
+                                        isSelectionMode = isSelectionMode,
+                                        isSelected = task.id in selectedTaskIds,
+                                        onLongPress = { id ->
+                                            selectedTaskIds = selectedTaskIds + id
+                                        },
+                                        onToggleSelect = { id ->
+                                            selectedTaskIds = if (id in selectedTaskIds) {
+                                                selectedTaskIds - id
+                                            } else {
+                                                selectedTaskIds + id
+                                            }
+                                        },
+                                        modifier = Modifier.animateItem()
+                                    )
+                                }
+
+                                item(key = "downloads_bottom_space") {
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -955,27 +1036,6 @@ fun DownloadsScreen(
             },
             onDismiss = { studioProTask = null }
         )
-    }
-
-    // Özel Kasa PIN / Biyometri Kilidi
-    if (showVaultLockOverlay) {
-        androidx.compose.ui.window.Dialog(
-            onDismissRequest = { showVaultLockOverlay = false },
-            properties = androidx.compose.ui.window.DialogProperties(
-                usePlatformDefaultWidth = false,
-                decorFitsSystemWindows = false
-            )
-        ) {
-            AppLockOverlay(
-                title = "Özel Kasa Kilitli",
-                onUnlocked = {
-                    showVaultLockOverlay = false
-                    onUnlockVault()
-                    selectedFilter = DownloadFilter.VAULT
-                },
-                onCancel = { showVaultLockOverlay = false }
-            )
-        }
     }
 }
 
@@ -1057,66 +1117,6 @@ internal fun DeleteDownloadConfirmDialog(
 }
 
 @Composable
-private fun LockedVaultPlaceholder(
-    onUnlockClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Box(
-        modifier = modifier.padding(32.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Surface(
-                modifier = Modifier.size(56.dp),
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.primaryContainer
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.Lock,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(28.dp)
-                    )
-                }
-            }
-            Text(
-                text = "Özel Kasa Kilitli",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center
-            )
-            Text(
-                text = "Gizlenen medya dosyalarını görüntülemek için Özel Kasa kilidini açın.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-            Button(
-                onClick = onUnlockClick,
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Lock,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "Kilidi Aç",
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun EmptyDownloadsPlaceholder(
     filter: DownloadFilter,
     hasSearchQuery: Boolean,
@@ -1132,7 +1132,6 @@ private fun EmptyDownloadsPlaceholder(
             DownloadFilter.AUDIO -> "İndirilmiş müzik bulunamadı."
             DownloadFilter.IMAGE -> "İndirilmiş görsel bulunamadı."
             DownloadFilter.FAVORITES -> "Henüz favorilere eklenen bir medya yok.\nKartlardaki yıldız ikonuna dokunarak ekleyebilirsiniz."
-            DownloadFilter.VAULT -> "Özel Kasa şu anda boş.\nKartlardaki kilit ikonuna dokunarak dosyaları gizleyebilirsiniz."
         }
     }
 
@@ -1215,5 +1214,136 @@ internal fun shareDownloadedFile(context: Context, task: DownloadTask) {
             "Paylaşım menüsü açılamadı.",
             Toast.LENGTH_SHORT
         ).show()
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun MediaGalleryGridCard(
+    task: DownloadTask,
+    isPlayingInMiniPlayer: Boolean,
+    isSelectionMode: Boolean,
+    isSelected: Boolean,
+    onPrimaryClick: () -> Unit,
+    onLongPress: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isActive = task.status == DownloadStatus.QUEUED ||
+        task.status == DownloadStatus.DOWNLOADING ||
+        task.status == DownloadStatus.MERGING
+    val badgeText = remember(task.status, task.progress, task.formatLabel, task.targetExtension) {
+        when {
+            isActive -> "%${task.progress.toInt().coerceIn(0, 100)}"
+            task.status == DownloadStatus.FAILED -> "Hata"
+            else -> task.formatLabel.substringBefore(" • ").trim().ifBlank {
+                task.targetExtension.uppercase()
+            }
+        }
+    }
+    val sizeStr = remember(task.fileSizeBytes) { FormatUtils.formatBytes(task.fileSizeBytes) }
+    val subMeta = remember(task.platform, sizeStr) {
+        listOfNotNull(task.platform.displayName, sizeStr.takeIf { it.isNotBlank() }).joinToString(" · ")
+    }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = if (isSelected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainer
+        },
+        border = if (isSelected) {
+            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            null
+        },
+        modifier = modifier.bounceClick(pressedScale = 0.96f)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .combinedClickable(
+                    onClick = onPrimaryClick,
+                    onLongClick = onLongPress
+                )
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(112.dp)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                contentAlignment = Alignment.Center
+            ) {
+                TaskThumbnailImage(
+                    task = task,
+                    modifier = Modifier.fillMaxSize(),
+                    iconSize = 28.dp
+                )
+
+                Surface(
+                    shape = CircleShape,
+                    color = if (isActive) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        Color.Black.copy(alpha = 0.65f)
+                    },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isActive) MaterialTheme.colorScheme.onPrimary else Color.White,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
+                }
+
+                if (task.status == DownloadStatus.COMPLETED &&
+                    (task.category == MediaCategory.VIDEO || task.category == MediaCategory.AUDIO) &&
+                    !isSelectionMode
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.58f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isPlayingInMiniPlayer) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = task.title,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subMeta,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
     }
 }

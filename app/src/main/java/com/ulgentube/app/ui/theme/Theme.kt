@@ -16,12 +16,12 @@ import androidx.compose.ui.unit.dp
 import com.ulgentube.app.domain.model.ThemeMode
 
 private val UlgenDarkColorScheme = darkColorScheme(
-    primary = ElectricPurple,
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFF2E121A),
-    onPrimaryContainer = Color(0xFFFFD9E0),
-    secondary = Color(0xFF94A3B8),
-    onSecondary = Color(0xFF09090B),
+    primary = TurquoiseAccent,
+    onPrimary = DarkBackground,
+    primaryContainer = TurquoiseDarkContainer,
+    onPrimaryContainer = TurquoiseOnDarkContainer,
+    secondary = Color(0xFF8B9BB4),
+    onSecondary = DarkBackground,
     secondaryContainer = DarkSurfaceContainerHigh,
     onSecondaryContainer = DarkOnSurface,
     tertiary = CyanAccent,
@@ -48,14 +48,14 @@ private val UlgenDarkColorScheme = darkColorScheme(
 )
 
 private val UlgenLightColorScheme = lightColorScheme(
-    primary = ElectricPurple,
+    primary = TurquoiseLightPrimary,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFFFE4E6),
-    onPrimaryContainer = Color(0xFF881337),
+    primaryContainer = Color(0xFFCCFBF1),
+    onPrimaryContainer = Color(0xFF115E59),
     secondary = Color(0xFF475569),
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFF1F5F9),
-    onSecondaryContainer = Color(0xFF0F172A),
+    secondaryContainer = LightSurfaceContainerHigh,
+    onSecondaryContainer = LightOnSurface,
     tertiary = Color(0xFF0284C7),
     onTertiary = Color.White,
     tertiaryContainer = Color(0xFFE0F2FE),
@@ -80,17 +80,17 @@ private val UlgenLightColorScheme = lightColorScheme(
 )
 
 val UlgenShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(18.dp),
-    extraLarge = RoundedCornerShape(24.dp)
+    extraSmall = RoundedCornerShape(10.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(26.dp)
 )
 
 @Composable
 fun UlgenTubeTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
-    dynamicColor: Boolean = true,
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val isDark = when (themeMode) {

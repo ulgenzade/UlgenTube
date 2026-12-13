@@ -69,6 +69,10 @@ class YtDlpEngine(
             }
             cookieFile?.let { file ->
                 addOption("--cookies", file.absolutePath)
+                if (platform == PlatformType.INSTAGRAM) {
+                    addOption("--sleep-requests", "1")
+                    addOption("--retries", "1")
+                }
             }
         }
 
@@ -148,6 +152,10 @@ class YtDlpEngine(
             }
             cookieFile?.let { file ->
                 addOption("--cookies", file.absolutePath)
+                if (platform == PlatformType.INSTAGRAM) {
+                    addOption("--sleep-requests", "1")
+                    addOption("--retries", "1")
+                }
             }
         }
 
@@ -281,6 +289,10 @@ class YtDlpEngine(
 
             activeCookieFile?.let { cookieFile ->
                 addOption("--cookies", cookieFile.absolutePath)
+                if (task.platform == PlatformType.INSTAGRAM) {
+                    addOption("--sleep-requests", "1")
+                    addOption("--retries", "1")
+                }
             }
 
             if (settings.sponsorBlockEnabled && task.platform == PlatformType.YOUTUBE) {
@@ -400,6 +412,10 @@ class YtDlpEngine(
 
                 activeCookieFile?.let { cookieFile ->
                     addOption("--cookies", cookieFile.absolutePath)
+                    if (task.platform == PlatformType.INSTAGRAM) {
+                        addOption("--sleep-requests", "1")
+                        addOption("--retries", "1")
+                    }
                 }
 
                 if (task.isAudioExtraction || task.category == MediaCategory.AUDIO) {

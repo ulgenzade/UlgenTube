@@ -34,9 +34,10 @@ object DiagnosticLogManager {
     private var initialized = false
 
     private val sensitivePatterns = listOf(
-        Regex("""(sessionid|csrftoken|ds_user_id|cookie|authorization|pot|sig|lsig|s)=([^&\s;,"']+)""", RegexOption.IGNORE_CASE),
+        Regex("""(sessionid|csrftoken|ds_user_id|cookie|authorization|pot|sig|lsig|s|sid|hsid|sapisid|__secure-1psid|auth_token|ct0|ttwid|access_token|token)=([^&\s;,"']+)""", RegexOption.IGNORE_CASE),
         Regex("""("poToken"\s*:\s*")([^"]+)(")""", RegexOption.IGNORE_CASE)
     )
+    private val sensitivePathPattern = Regex("""(/(?:data/user/\d+|data/data|storage/emulated/\d+|sdcard)[^\s"'<>)]*)""")
 
     fun init(context: Context) {
         appContext = context.applicationContext
@@ -206,6 +207,7 @@ object DiagnosticLogManager {
         var result = raw
         result = sensitivePatterns[0].replace(result) { m -> "${m.groupValues[1]}=***" }
         result = sensitivePatterns[1].replace(result) { m -> "${m.groupValues[1]}***${m.groupValues[3]}" }
+        result = sensitivePathPattern.replace(result, "[yol]")
         return result
     }
 

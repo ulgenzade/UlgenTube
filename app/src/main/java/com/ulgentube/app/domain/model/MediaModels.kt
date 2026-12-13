@@ -241,12 +241,18 @@ data class DownloadTask(
     val lyricsText: String? = null
 )
 
+enum class YtDlpAutoUpdateInterval(val label: String, val intervalMs: Long) {
+    OFF("Kapalı", 0L),
+    DAILY("Günde 1", 24L * 60L * 60L * 1000L),
+    WEEKLY("Haftada 1", 7L * 24L * 60L * 60L * 1000L)
+}
+
 /**
  * DataStore üzerinden yönetilen kullanıcı ayarları.
  */
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val dynamicColor: Boolean = true,
+    val dynamicColor: Boolean = false,
     val defaultVideoQuality: String = "1080p",
     val defaultAudioFormat: String = "mp3",
     val useAria2c: Boolean = true,
@@ -272,5 +278,7 @@ data class AppSettings(
     val autoFetchLyrics: Boolean = true,
     val appLockEnabled: Boolean = false,
     val equalizerPreset: EqualizerPreset = EqualizerPreset.FLAT,
-    val preferredDubLang: String = ""
+    val preferredDubLang: String = "",
+    val ytDlpAutoUpdateInterval: YtDlpAutoUpdateInterval = YtDlpAutoUpdateInterval.OFF,
+    val lastYtDlpAutoUpdateAtMs: Long = 0L
 )

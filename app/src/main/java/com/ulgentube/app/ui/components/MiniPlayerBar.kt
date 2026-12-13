@@ -1,18 +1,24 @@
 package com.ulgentube.app.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -182,10 +188,9 @@ fun MiniPlayerBar(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                shape = RoundedCornerShape(16.dp),
+                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
                 tonalElevation = 2.dp
             ) {
                 Column(
@@ -259,7 +264,9 @@ fun MiniPlayerBar(
                         ) {
                             IconButton(
                                 onClick = onPlayPrevious,
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .bounceClick(pressedScale = 0.88f)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.SkipPrevious,
@@ -277,24 +284,41 @@ fun MiniPlayerBar(
                                 onClick = onTogglePlayPause,
                                 modifier = Modifier
                                     .size(40.dp)
+                                    .bounceClick(pressedScale = 0.88f)
                                     .clip(CircleShape)
                                     .background(MaterialTheme.colorScheme.primary)
                             ) {
-                                Icon(
-                                    imageVector = if (state.isPlaying) {
-                                        Icons.Rounded.Pause
-                                    } else {
-                                        Icons.Rounded.PlayArrow
+                                AnimatedContent(
+                                    targetState = state.isPlaying,
+                                    transitionSpec = {
+                                        (scaleIn(
+                                            animationSpec = spring(
+                                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                                stiffness = Spring.StiffnessMedium
+                                            )
+                                        ) + fadeIn(tween(140))) togetherWith
+                                            (scaleOut(tween(100)) + fadeOut(tween(100)))
                                     },
-                                    contentDescription = if (state.isPlaying) "Duraklat" else "Oynat",
-                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(22.dp)
-                                )
+                                    label = "mini_player_play_pause"
+                                ) { playing ->
+                                    Icon(
+                                        imageVector = if (playing) {
+                                            Icons.Rounded.Pause
+                                        } else {
+                                            Icons.Rounded.PlayArrow
+                                        },
+                                        contentDescription = if (playing) "Duraklat" else "Oynat",
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
                             }
 
                             IconButton(
                                 onClick = onPlayNext,
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .bounceClick(pressedScale = 0.88f)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.SkipNext,

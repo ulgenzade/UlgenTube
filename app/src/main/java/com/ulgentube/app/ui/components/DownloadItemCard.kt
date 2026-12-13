@@ -3,8 +3,10 @@ package com.ulgentube.app.ui.components
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -133,7 +135,7 @@ fun DownloadItemCard(
         targetValue = if (isSelected) {
             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
         } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
+            MaterialTheme.colorScheme.surfaceContainer
         },
         animationSpec = tween(durationMillis = 220),
         label = "card_container_color"
@@ -166,10 +168,18 @@ fun DownloadItemCard(
     }
 
     Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .bounceClick(pressedScale = 0.985f)
+            .animateContentSize(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            ),
+        shape = RoundedCornerShape(18.dp),
         color = cardContainerColor,
-        border = BorderStroke(borderWidth, borderColor)
+        border = if (isSelected) BorderStroke(borderWidth, borderColor) else null
     ) {
         Column(
             modifier = Modifier
@@ -501,15 +511,14 @@ private fun ActiveProgressSection(
     )
     val percentInt = task.progress.toInt().coerceIn(0, 100)
 
-    val statusText = remember(task.status, task.speedText, task.etaSeconds, percentInt) {
+    val statusDetailText = remember(task.status, task.speedText, task.etaSeconds) {
         when (task.status) {
             DownloadStatus.QUEUED -> "Kuyrukta bekleniyor..."
             DownloadStatus.MERGING -> "Birleştiriliyor ve kaydediliyor..."
             else -> buildList {
-                add("%$percentInt")
                 task.speedText?.takeIf { it.isNotBlank() }?.let { add(it) }
                 task.etaSeconds?.takeIf { it > 0L }?.let { add(formatEta(it)) }
-            }.joinToString(" • ")
+            }.joinToString(" · ").ifBlank { "İndiriliyor..." }
         }
     }
 
@@ -522,14 +531,37 @@ private fun ActiveProgressSection(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = statusDetailText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (task.status != DownloadStatus.QUEUED) {
+                    Text(
+                        text = "%$percentInt",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+
             if (task.status == DownloadStatus.QUEUED || task.status == DownloadStatus.MERGING) {
                 LinearProgressIndicator(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp)),
+                        .height(7.dp)
+                        .clip(CircleShape),
                     color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     strokeCap = StrokeCap.Round
                 )
             } else {
@@ -537,27 +569,21 @@ private fun ActiveProgressSection(
                     progress = { animatedProgress },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp)),
+                        .height(7.dp)
+                        .clip(CircleShape),
                     color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     strokeCap = StrokeCap.Round
                 )
             }
-
-            Text(
-                text = statusText,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
 
         if (onPause != null && task.status != DownloadStatus.MERGING) {
             IconButton(
                 onClick = onPause,
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier
+                    .size(36.dp)
+                    .bounceClick(pressedScale = 0.88f)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Pause,
@@ -570,7 +596,9 @@ private fun ActiveProgressSection(
 
         IconButton(
             onClick = onCancel,
-            modifier = Modifier.size(36.dp)
+            modifier = Modifier
+                .size(36.dp)
+                .bounceClick(pressedScale = 0.88f)
         ) {
             Icon(
                 imageVector = Icons.Rounded.Close,
@@ -625,13 +653,14 @@ private fun CompletedActionsSection(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Birincil Tonal Buton (İzle / Dinle / Görüntüle)
+        // Birincil Kapsül Buton (İzle / Dinle / Görüntüle)
         FilledTonalButton(
             onClick = onPrimaryAction,
             modifier = Modifier
                 .weight(1f)
-                .height(40.dp),
-            shape = RoundedCornerShape(12.dp),
+                .height(40.dp)
+                .bounceClick(pressedScale = 0.94f),
+            shape = CircleShape,
             contentPadding = PaddingValues(horizontal = 16.dp),
             colors = ButtonDefaults.filledTonalButtonColors(
                 containerColor = primaryContainerColor,
@@ -656,7 +685,9 @@ private fun CompletedActionsSection(
         if (onOpenStudio != null) {
             IconButton(
                 onClick = onOpenStudio,
-                modifier = Modifier.size(40.dp)
+                modifier = Modifier
+                    .size(40.dp)
+                    .bounceClick(pressedScale = 0.88f)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.AutoFixHigh,
@@ -670,7 +701,9 @@ private fun CompletedActionsSection(
         // İkincil İkon Aksiyonu 2: Paylaş
         IconButton(
             onClick = onShare,
-            modifier = Modifier.size(40.dp)
+            modifier = Modifier
+                .size(40.dp)
+                .bounceClick(pressedScale = 0.88f)
         ) {
             Icon(
                 imageVector = Icons.Rounded.Share,

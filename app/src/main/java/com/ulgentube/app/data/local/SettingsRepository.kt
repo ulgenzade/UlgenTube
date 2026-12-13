@@ -7,10 +7,12 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.ulgentube.app.domain.model.AppSettings
 import com.ulgentube.app.domain.model.ThemeMode
+import com.ulgentube.app.domain.model.YtDlpAutoUpdateInterval
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
@@ -55,6 +57,8 @@ class SettingsRepository(private val context: Context) {
         val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
         val EQUALIZER_PRESET = stringPreferencesKey("equalizer_preset")
         val PREFERRED_DUB_LANG = stringPreferencesKey("preferred_dub_lang")
+        val YTDLP_AUTO_UPDATE_INTERVAL = stringPreferencesKey("ytdlp_auto_update_interval")
+        val LAST_YTDLP_AUTO_UPDATE_AT_MS = longPreferencesKey("last_ytdlp_auto_update_at_ms")
     }
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data
@@ -70,7 +74,7 @@ class SettingsRepository(private val context: Context) {
                 themeMode = runCatching {
                     ThemeMode.valueOf(prefs[Keys.THEME_MODE] ?: ThemeMode.SYSTEM.name)
                 }.getOrDefault(ThemeMode.SYSTEM),
-                dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: true,
+                dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: false,
                 defaultVideoQuality = prefs[Keys.DEFAULT_VIDEO_QUALITY] ?: "1080p",
                 defaultAudioFormat = prefs[Keys.DEFAULT_AUDIO_FORMAT] ?: "mp3",
                 useAria2c = prefs[Keys.USE_ARIA2C] ?: true,
@@ -100,7 +104,13 @@ class SettingsRepository(private val context: Context) {
                         prefs[Keys.EQUALIZER_PRESET] ?: com.ulgentube.app.domain.model.EqualizerPreset.FLAT.name
                     )
                 }.getOrDefault(com.ulgentube.app.domain.model.EqualizerPreset.FLAT),
-                preferredDubLang = prefs[Keys.PREFERRED_DUB_LANG] ?: ""
+                preferredDubLang = prefs[Keys.PREFERRED_DUB_LANG] ?: "",
+                ytDlpAutoUpdateInterval = runCatching {
+                    YtDlpAutoUpdateInterval.valueOf(
+                        prefs[Keys.YTDLP_AUTO_UPDATE_INTERVAL] ?: YtDlpAutoUpdateInterval.OFF.name
+                    )
+                }.getOrDefault(YtDlpAutoUpdateInterval.OFF),
+                lastYtDlpAutoUpdateAtMs = (prefs[Keys.LAST_YTDLP_AUTO_UPDATE_AT_MS] ?: 0L).coerceAtLeast(0L)
             )
         }
 
@@ -218,6 +228,16 @@ class SettingsRepository(private val context: Context) {
         context.settingsDataStore.edit { it[Keys.EQUALIZER_PRESET] = preset.name }
     }
 
+    suspend fun setYtDlpAutoUpdateInterval(interval: YtDlpAutoUpdateInterval) {
+        context.settingsDataStore.edit { it[Keys.YTDLP_AUTO_UPDATE_INTERVAL] = interval.name }
+    }
+
+    suspend fun setLastYtDlpAutoUpdateAtMs(timestampMs: Long) {
+        context.settingsDataStore.edit {
+            it[Keys.LAST_YTDLP_AUTO_UPDATE_AT_MS] = timestampMs.coerceAtLeast(0L)
+        }
+    }
+
     suspend fun restoreFromSettings(settings: com.ulgentube.app.domain.model.AppSettings) {
         context.settingsDataStore.edit { prefs ->
             prefs[Keys.THEME_MODE] = settings.themeMode.name
@@ -256,6 +276,20 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.APP_LOCK_ENABLED] = settings.appLockEnabled
             prefs[Keys.EQUALIZER_PRESET] = settings.equalizerPreset.name
             prefs[Keys.PREFERRED_DUB_LANG] = settings.preferredDubLang.trim().lowercase()
+            prefs[Keys.YTDLP_AUTO_UPDATE_INTERVAL] = settings.ytDlpAutoUpdateInterval.name
+            prefs[Keys.LAST_YTDLP_AUTO_UPDATE_AT_MS] = settings.lastYtDlpAutoUpdateAtMs.coerceAtLeast(0L)
+        }
+    }
+
+    companion object {
+        fun shouldRunAutoYtDlpUpdate(
+            interval: YtDlpAutoUpdateInterval,
+            lastUpdateAtMs: Long,
+            nowMs: Long = System.currentTimeMillis()
+        ): Boolean {
+            if (interval == YtDlpAutoUpdateInterval.OFF) return false
+            if (lastUpdateAtMs <= 0L) return true
+            return (nowMs - lastUpdateAtMs) >= interval.intervalMs
         }
     }
 }

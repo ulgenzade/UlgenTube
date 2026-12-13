@@ -9,6 +9,7 @@ import com.ulgentube.app.domain.model.MediaCategory
 import com.ulgentube.app.domain.model.StudioAspectRatio
 import com.ulgentube.app.util.ErrorMessageSanitizer
 import com.ulgentube.app.util.FileNameSanitizer
+import com.yausername.ffmpeg.FFmpeg
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -624,16 +625,56 @@ class LocalFfmpegProcessor(
     }
 
     private fun configureLibraryPath(env: MutableMap<String, String>) {
-        val libPaths = buildList {
-            context.applicationInfo.nativeLibraryDir?.takeIf { it.isNotBlank() }?.let { add(it) }
-            val noBackupLib = File(context.noBackupFilesDir, "youtubedl-android/packages/ffmpeg/usr/lib")
-            if (noBackupLib.isDirectory) add(noBackupLib.absolutePath)
-            val filesLib = File(context.filesDir, "youtubedl-android/packages/ffmpeg/usr/lib")
-            if (filesLib.isDirectory) add(filesLib.absolutePath)
-            env["LD_LIBRARY_PATH"]?.takeIf { it.isNotBlank() }?.let { add(it) }
+        // 1. Katman: Mevcut kurulum ve youtubedl-android alt klasörlerindeki tüm lib dizinlerini tara
+        var libPaths = collectNativeLibDirs().toMutableList()
+
+        // 2. Katman: libc++_shared.so yoksa FFmpeg paket kurulumunu zorla tamamla
+        if (!hasSharedCppLibrary(libPaths)) {
+            synchronized(FFMPEG_LIB_LOCK) {
+                if (!hasSharedCppLibrary(collectNativeLibDirs())) {
+                    runCatching { FFmpeg.getInstance().init(context.applicationContext) }
+                }
+            }
+            libPaths = collectNativeLibDirs().toMutableList()
         }
-        if (libPaths.isNotEmpty()) {
-            env["LD_LIBRARY_PATH"] = libPaths.distinct().joinToString(File.pathSeparator)
+
+        env["LD_LIBRARY_PATH"]?.takeIf { it.isNotBlank() }?.let { libPaths.add(it) }
+        val resolved = libPaths.distinct().joinToString(File.pathSeparator)
+        if (resolved.isNotBlank()) {
+            env["LD_LIBRARY_PATH"] = resolved
+        }
+    }
+
+    private fun collectNativeLibDirs(): List<String> {
+        val dirs = LinkedHashSet<String>()
+
+        fun scanLibDirs(root: File, depth: Int) {
+            if (depth > 4 || !root.isDirectory) return
+            if (root.name == "lib") {
+                dirs.add(root.absolutePath)
+            }
+            root.listFiles()?.forEach { child ->
+                if (child.isDirectory) {
+                    scanLibDirs(child, depth + 1)
+                }
+            }
+        }
+
+        // Önce usr/lib gibi paylaşımlı kütüphane klasörlerini topla (libc++_shared.so önceliği için)
+        scanLibDirs(File(context.noBackupFilesDir, "youtubedl-android"), 0)
+        scanLibDirs(File(context.filesDir, "youtubedl-android"), 0)
+
+        context.applicationInfo.nativeLibraryDir
+            ?.takeIf { it.isNotBlank() }
+            ?.let { dirs.add(it) }
+
+        return dirs.toList()
+    }
+
+    private fun hasSharedCppLibrary(libPaths: List<String>): Boolean {
+        return libPaths.any { dirPath ->
+            val candidate = File(dirPath, "libc++_shared.so")
+            candidate.isFile && candidate.length() > 0L
         }
     }
 
@@ -1357,6 +1398,7 @@ class LocalFfmpegProcessor(
     companion object {
         private const val STUDIO_WORK_DIR = "studio_work"
         private const val MAX_INPUT_FILE_BYTES = 500L * 1024L * 1024L // 500 MB
+        private val FFMPEG_LIB_LOCK = Any()
 
         /**
          * 0.25x..4.0x arasındaki oynatma hızı çarpanını FFmpeg `atempo` filtresinin

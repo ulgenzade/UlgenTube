@@ -47,8 +47,9 @@ data class MiniPlayerState(
  * arka plan video ses dinleme ve 5-bant donanım ekolayzer yöneticisi.
  * Tüm ExoPlayer çağrıları güvenli biçimde `Dispatchers.Main` üzerinde yürütülür.
  */
-class MiniAudioPlayerManager(private val context: Context) {
+class MiniAudioPlayerManager(context: Context) {
 
+    private val appContext: Context = context.applicationContext
     private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val _state = MutableStateFlow(MiniPlayerState())
@@ -319,6 +320,7 @@ class MiniAudioPlayerManager(private val context: Context) {
      * ExoPlayer ve donanım ses efekti kaynaklarını tamamen serbest bırakır.
      */
     fun release() {
+        onSavePosition = null
         mainScope.launch {
             saveCurrentPositionInternal()
             stopProgressTicker()
@@ -339,7 +341,7 @@ class MiniAudioPlayerManager(private val context: Context) {
         startPositionMs: Long,
         isBackgroundVideoAudio: Boolean
     ) {
-        val uri = MediaUriHelper.resolveTaskUri(context, task) ?: return
+        val uri = MediaUriHelper.resolveTaskUri(appContext, task) ?: return
         val exo = getOrCreatePlayer()
         val prev = _state.value
 
@@ -507,7 +509,7 @@ class MiniAudioPlayerManager(private val context: Context) {
     private fun getOrCreatePlayer(): ExoPlayer {
         val existing = player
         if (existing != null) return existing
-        return ExoPlayer.Builder(context.applicationContext)
+        return ExoPlayer.Builder(appContext)
             .build()
             .also { created ->
                 created.addListener(playerListener)

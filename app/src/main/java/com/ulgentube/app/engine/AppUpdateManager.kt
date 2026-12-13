@@ -106,7 +106,7 @@ class AppUpdateManager(
                         val dlUrl = obj.optString("browser_download_url").trim()
                         val size = obj.optLong("size", 0L).coerceAtLeast(0L)
                         if (name.endsWith(".apk", ignoreCase = true) &&
-                            NetworkSecurityGuard.isSafePublicUrl(dlUrl)
+                            isAllowedGitHubDownloadUrl(dlUrl)
                         ) {
                             add(ReleaseAsset(name = name, downloadUrl = dlUrl, sizeBytes = size))
                         }
@@ -137,7 +137,7 @@ class AppUpdateManager(
         onProgress: (Float) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
-            val downloadUrl = info.apkDownloadUrl?.takeIf { NetworkSecurityGuard.isSafePublicUrl(it) }
+            val downloadUrl = info.apkDownloadUrl?.takeIf { isAllowedGitHubDownloadUrl(it) }
                 ?: throw IllegalStateException("Bu sürüm için indirilebilir APK paketi bulunamadı.")
 
             val updatesDir = File(context.cacheDir, UPDATES_DIR_NAME).apply { mkdirs() }
@@ -253,6 +253,19 @@ class AppUpdateManager(
     }
 
     companion object {
+        internal fun isAllowedGitHubDownloadUrl(url: String?): Boolean {
+            if (url.isNullOrBlank()) return false
+            if (!url.startsWith("https://", ignoreCase = true)) return false
+            if (!NetworkSecurityGuard.isSafePublicUrl(url)) return false
+            val host = runCatching {
+                java.net.URI(url.trim()).host?.lowercase(Locale.ROOT)
+            }.getOrNull() ?: return false
+            return host == "github.com" ||
+                host.endsWith(".github.com") ||
+                host == "githubusercontent.com" ||
+                host.endsWith(".githubusercontent.com")
+        }
+
         private const val GITHUB_LATEST_RELEASE_API =
             "https://api.github.com/repos/ulgenzade/UlgenTube/releases/latest"
         private const val GITHUB_RELEASES_WEB_URL =

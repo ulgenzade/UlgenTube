@@ -440,8 +440,10 @@ class DownloadRepository(
      * Tüm aktif indirme görevlerini iptal eder.
      */
     suspend fun cancelAllActive() = withContext(Dispatchers.IO) {
-        val ids = activeJobs.keys.toList()
+        val pendingIds = downloadDao.getPendingTasks().map { it.id }
+        val ids = (activeJobs.keys + pendingIds).distinct()
         ids.forEach { id ->
+            pausedTaskIds.remove(id)
             ytDlpEngine.cancel(id)
             activeJobs.remove(id)?.cancel()
             downloadDao.updateStatus(
@@ -457,6 +459,7 @@ class DownloadRepository(
      * Geçici klasördeki `.part` dosyaları korunduğu için yt-dlp `--continue` ile kaldığı yerden devam eder.
      */
     suspend fun retry(taskId: String) = withContext(Dispatchers.IO) {
+        pausedTaskIds.remove(taskId)
         val existing = downloadDao.getById(taskId)?.toDomain() ?: return@withContext
         val resetTask = existing.copy(
             status = DownloadStatus.QUEUED,
@@ -477,6 +480,7 @@ class DownloadRepository(
         taskId: String,
         deletePhysicalFile: Boolean = false
     ) = withContext(Dispatchers.IO) {
+        pausedTaskIds.remove(taskId)
         ytDlpEngine.cancel(taskId)
         activeJobs.remove(taskId)?.cancel()
 
@@ -614,7 +618,7 @@ class DownloadRepository(
                 youTubeInnertubeEngine != null &&
                 !requiresYtDlpPostProcessing
 
-            val isDualDirectStream = task.directUrl?.contains(YouTubeInnertubeEngine.DUAL_STREAM_SEPARATOR) == true
+            val isDualDirectStream = resolvedTask.directUrl?.contains(YouTubeInnertubeEngine.DUAL_STREAM_SEPARATOR) == true
             val needsLocalMuxOrProcess = requiresYtDlpOrFfmpeg || isDualDirectStream
 
             val downloadedFile: File = if (isYouTubeDirect) {
@@ -1053,18 +1057,20 @@ class DownloadRepository(
             )
             Result.success(completedTask)
         } catch (cancel: CancellationException) {
-            if (pausedTaskIds.remove(task.id)) {
-                downloadDao.updateStatus(
-                    id = task.id,
-                    status = DownloadStatus.PAUSED.name,
-                    errorMessage = "Duraklatıldı"
-                )
-            } else {
-                downloadDao.updateStatus(
-                    id = task.id,
-                    status = DownloadStatus.CANCELLED.name,
-                    errorMessage = "İndirme iptal edildi."
-                )
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                if (pausedTaskIds.remove(task.id)) {
+                    downloadDao.updateStatus(
+                        id = task.id,
+                        status = DownloadStatus.PAUSED.name,
+                        errorMessage = "Duraklatıldı"
+                    )
+                } else {
+                    downloadDao.updateStatus(
+                        id = task.id,
+                        status = DownloadStatus.CANCELLED.name,
+                        errorMessage = "İndirme iptal edildi."
+                    )
+                }
             }
             throw cancel
         } catch (e: Exception) {
@@ -1297,7 +1303,9 @@ class DownloadRepository(
             val now = System.currentTimeMillis()
 
             for (channel in channels) {
-                val snapshot = runCatching { checker.resolveAndFetch(channel.url) }.getOrNull() ?: continue
+                val snapshot = runCatching { checker.resolveAndFetch(channel.url) }
+                    .onFailure { if (it is CancellationException) throw it }
+                    .getOrNull() ?: continue
                 val newVideoId = snapshot.latestVideoId
                 val hasNewVideo = !newVideoId.isNullOrBlank() && newVideoId != channel.lastKnownVideoId
 
@@ -1363,12 +1371,25 @@ class DownloadRepository(
         val vaultCanonical = runCatching {
             File(context.filesDir, "vault").canonicalPath
         }.getOrNull()
+        val updatesCanonical = runCatching {
+            File(context.cacheDir, "updates").canonicalPath
+        }.getOrNull()
         val activeIds = activeJobs.keys.toSet()
+
+        fun isProtectedDir(canonical: String): Boolean {
+            if (vaultCanonical != null && (canonical == vaultCanonical || canonical.startsWith(vaultCanonical + File.separator))) {
+                return true
+            }
+            if (updatesCanonical != null && (canonical == updatesCanonical || canonical.startsWith(updatesCanonical + File.separator))) {
+                return true
+            }
+            return false
+        }
 
         fun deleteDirContentsSafe(dir: File, skipActiveTaskDirs: Boolean): Long {
             if (!dir.exists() || !dir.isDirectory) return 0L
             val canonical = runCatching { dir.canonicalPath }.getOrNull() ?: return 0L
-            if (vaultCanonical != null && (canonical == vaultCanonical || canonical.startsWith(vaultCanonical + File.separator))) {
+            if (isProtectedDir(canonical)) {
                 return 0L
             }
 
@@ -1378,7 +1399,7 @@ class DownloadRepository(
                     return@forEach
                 }
                 val childCanonical = runCatching { child.canonicalPath }.getOrNull() ?: return@forEach
-                if (vaultCanonical != null && (childCanonical == vaultCanonical || childCanonical.startsWith(vaultCanonical + File.separator))) {
+                if (isProtectedDir(childCanonical)) {
                     return@forEach
                 }
                 if (child.isDirectory) {

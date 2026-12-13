@@ -14,6 +14,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -38,6 +40,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Bookmarks
@@ -59,6 +62,7 @@ import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material.icons.rounded.UploadFile
@@ -83,18 +87,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ulgentube.app.BuildConfig
+import com.ulgentube.app.R
 import com.ulgentube.app.domain.model.AppSettings
 import com.ulgentube.app.domain.model.EqualizerPreset
 import com.ulgentube.app.domain.model.ThemeMode
+import com.ulgentube.app.ui.components.PinFlowMode
 import com.ulgentube.app.ui.components.PinHashUtil
 import com.ulgentube.app.ui.components.PinSetupDialog
 import com.ulgentube.app.ui.components.UlgenSwitch
 import com.ulgentube.app.ui.components.bounceClick
+import com.ulgentube.app.ui.components.staggeredEntrance
 import com.ulgentube.app.ui.theme.EmeraldSuccess
 import com.ulgentube.app.util.FormatUtils
 
@@ -126,6 +135,13 @@ private enum class SettingsPage(
     STORAGE_SYSTEM("Depolama, Yedek & Teşhis", "Önbellek, JSON yedek, hata günlüğü ve hakkında")
 }
 
+private enum class PendingPinAction {
+    ENABLE_APP_LOCK,
+    DISABLE_APP_LOCK,
+    CREATE_OR_CHANGE_PIN,
+    REMOVE_PIN
+}
+
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
@@ -153,6 +169,7 @@ fun SettingsScreen(
     onSyncWebViewCookies: () -> Unit = {},
     onClearCookies: () -> Unit,
     onUpdateYtDlp: () -> Unit,
+    onSetYtDlpAutoUpdateInterval: (com.ulgentube.app.domain.model.YtDlpAutoUpdateInterval) -> Unit = {},
     tempCacheBytes: Long = 0L,
     isRefreshingPoToken: Boolean = false,
     onSetMaxDownloadSpeedKbps: (Int) -> Unit = {},
@@ -170,13 +187,17 @@ fun SettingsScreen(
     hasAvailableAppUpdate: Boolean = false,
     onCheckAppUpdate: () -> Unit = {},
     onOpenUpdateDialog: () -> Unit = {},
+    vaultItemCount: Int = 0,
+    onOpenVault: () -> Unit = {},
+    onShowMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val supportsDynamicColor = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     var showBrowserLoginDialog by remember { mutableStateOf(false) }
-    var showPinSetupDialog by remember { mutableStateOf(false) }
-    var enableLockAfterPinSetup by remember { mutableStateOf(false) }
+    var hasPinConfigured by remember { mutableStateOf(PinHashUtil.hasPinConfigured(context)) }
+    var activePinFlowMode by remember { mutableStateOf<PinFlowMode?>(null) }
+    var pendingPinAction by remember { mutableStateOf<PendingPinAction?>(null) }
 
     if (showBrowserLoginDialog) {
         InAppCookieLoginDialog(
@@ -188,18 +209,61 @@ fun SettingsScreen(
         )
     }
 
-    if (showPinSetupDialog) {
+    activePinFlowMode?.let { mode ->
+        val action = pendingPinAction
+        val titleOverride = when (action) {
+            PendingPinAction.REMOVE_PIN -> "PIN Kodunu Kaldır"
+            PendingPinAction.DISABLE_APP_LOCK -> "Uygulama Kilidini Kapat"
+            else -> null
+        }
+        val subtitleOverride = when (action) {
+            PendingPinAction.REMOVE_PIN -> if (vaultItemCount > 0) {
+                "Kasada $vaultItemCount gizli dosya var; PIN kaldırılırsa kasayı açarken yeni PIN belirlemeniz gerekir. Onaylamak için mevcut PIN'i girin."
+            } else {
+                "PIN kodunu tamamen kaldırmak için mevcut PIN'inizi doğrulayın."
+            }
+            PendingPinAction.DISABLE_APP_LOCK ->
+                "Uygulama açılış kilidini devre dışı bırakmak için mevcut PIN'inizi doğrulayın."
+            else -> null
+        }
         PinSetupDialog(
-            onPinSaved = {
-                showPinSetupDialog = false
-                if (enableLockAfterPinSetup) {
-                    enableLockAfterPinSetup = false
-                    onSetAppLockEnabled(true)
+            mode = mode,
+            titleOverride = titleOverride,
+            subtitleOverride = subtitleOverride,
+            onSuccess = {
+                activePinFlowMode = null
+                pendingPinAction = null
+                when (action) {
+                    PendingPinAction.ENABLE_APP_LOCK -> {
+                        hasPinConfigured = PinHashUtil.hasPinConfigured(context)
+                        onSetAppLockEnabled(true)
+                        onShowMessage("PIN oluşturuldu ve Uygulama Kilidi açıldı.")
+                    }
+                    PendingPinAction.DISABLE_APP_LOCK -> {
+                        onSetAppLockEnabled(false)
+                        onShowMessage("Uygulama Kilidi kapatıldı.")
+                    }
+                    PendingPinAction.CREATE_OR_CHANGE_PIN -> {
+                        val wasConfigured = hasPinConfigured
+                        hasPinConfigured = PinHashUtil.hasPinConfigured(context)
+                        onShowMessage(
+                            if (wasConfigured) "PIN kodu başarıyla güncellendi." else "4 haneli PIN kodu kaydedildi."
+                        )
+                    }
+                    PendingPinAction.REMOVE_PIN -> {
+                        PinHashUtil.clearPin(context)
+                        hasPinConfigured = false
+                        onSetAppLockEnabled(false)
+                        onShowMessage("PIN kodu kaldırıldı.")
+                    }
+                    null -> {
+                        hasPinConfigured = PinHashUtil.hasPinConfigured(context)
+                    }
                 }
             },
             onDismiss = {
-                showPinSetupDialog = false
-                enableLockAfterPinSetup = false
+                activePinFlowMode = null
+                pendingPinAction = null
             }
         )
     }
@@ -259,16 +323,109 @@ fun SettingsScreen(
             item(key = "settings_hub_title") {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "Ayarlar",
+                        text = "Kontrol Merkezi",
                         style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Kategorilerden birini seçerek ayarları düzenleyin",
+                        text = "Tema, indirme motoru ve gizlilik tercihleri",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+
+            item(key = "settings_hero_status") {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .staggeredEntrance(0)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_ulgentube_logo),
+                            contentDescription = "UlgenTube",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "UlgenTube",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "v${BuildConfig.VERSION_NAME} · ${if (hasCookies && settings.cookiesEnabled) "Oturum Açık" else "Standart Mod"}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Surface(
+                            onClick = {
+                                if (hasAvailableAppUpdate) {
+                                    onOpenUpdateDialog()
+                                } else {
+                                    onCheckAppUpdate()
+                                }
+                            },
+                            shape = CircleShape,
+                            color = if (hasAvailableAppUpdate) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.primaryContainer
+                            },
+                            modifier = Modifier.bounceClick(pressedScale = 0.93f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                if (isCheckingAppUpdate) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.SystemUpdateAlt,
+                                        contentDescription = null,
+                                        tint = if (hasAvailableAppUpdate) {
+                                            MaterialTheme.colorScheme.onPrimary
+                                        } else {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        },
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                                Text(
+                                    text = if (hasAvailableAppUpdate) "Yeni Sürüm" else "Güncelle",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (hasAvailableAppUpdate) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    }
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -276,90 +433,170 @@ fun SettingsScreen(
                 val diagCount = remember(currentActivePage) {
                     com.ulgentube.app.util.DiagnosticLogManager.getEntryCount(context)
                 }
-                val categories = listOf(
-                    Triple(SettingsPage.APPEARANCE, Icons.Rounded.Palette, when (settings.themeMode) {
-                        ThemeMode.DARK -> "Koyu"
-                        ThemeMode.LIGHT -> "Açık"
-                        ThemeMode.SYSTEM -> "Sistem"
-                    }),
+                val bentoCategories = listOf(
+                    Triple(
+                        SettingsPage.APPEARANCE,
+                        Icons.Rounded.Palette,
+                        when (settings.themeMode) {
+                            ThemeMode.DARK -> "Koyu"
+                            ThemeMode.LIGHT -> "Açık"
+                            ThemeMode.SYSTEM -> "Sistem"
+                        }
+                    ),
                     Triple(
                         SettingsPage.DOWNLOADS,
                         Icons.Rounded.Download,
-                        "${settings.defaultVideoQuality} • ${settings.defaultAudioFormat.uppercase()}"
+                        settings.defaultVideoQuality
                     ),
                     Triple(
                         SettingsPage.ENGINE_ACCOUNTS,
                         Icons.Rounded.Cookie,
-                        if (hasCookies && settings.cookiesEnabled) "Çerez Aktif" else "Oturum / Motor"
+                        if (hasCookies && settings.cookiesEnabled) "Aktif" else "Motor"
                     ),
                     Triple(
                         SettingsPage.AUDIO_PRIVACY,
                         Icons.Rounded.Lock,
-                        if (settings.appLockEnabled) "Kilit Açık" else settings.equalizerPreset.displayName
-                    ),
-                    Triple(
-                        SettingsPage.STORAGE_SYSTEM,
-                        Icons.Rounded.Backup,
-                        if (diagCount > 0) "$diagCount hata kaydı" else FormatUtils.formatBytes(tempCacheBytes).ifBlank { "Temiz" }
+                        if (settings.appLockEnabled) "Kilitli" else settings.equalizerPreset.displayName
                     )
                 )
+                val systemBadge = if (diagCount > 0) {
+                    "$diagCount kayıt"
+                } else {
+                    FormatUtils.formatBytes(tempCacheBytes).ifBlank { "Temiz" }
+                }
 
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    categories.forEach { (page, icon, badge) ->
-                        Surface(
-                            onClick = { activePage = page },
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    bentoCategories.chunked(2).forEachIndexed { rowIdx, rowItems ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                Box(
+                            rowItems.forEachIndexed { colIdx, (page, icon, badge) ->
+                                val itemIdx = rowIdx * 2 + colIdx + 1
+                                Surface(
+                                    onClick = { activePage = page },
                                     modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(MaterialTheme.colorScheme.primaryContainer),
-                                    contentAlignment = Alignment.Center
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 118.dp)
+                                        .staggeredEntrance(itemIdx)
+                                        .bounceClick(pressedScale = 0.96f),
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainer
                                 ) {
-                                    Icon(
-                                        imageVector = icon,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(40.dp)
+                                                    .clip(CircleShape)
+                                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = icon,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = badge,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                maxLines = 1
+                                            )
+                                        }
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                text = page.title,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = page.subtitle,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
                                 }
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Text(
-                                        text = page.title,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = page.subtitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Text(
-                                    text = badge,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1
+                            }
+                        }
+                    }
+
+                    // Tam Genişlik Depolama & Sistem Kartı
+                    Surface(
+                        onClick = { activePage = SettingsPage.STORAGE_SYSTEM },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .staggeredEntrance(5)
+                            .bounceClick(pressedScale = 0.97f),
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Backup,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = SettingsPage.STORAGE_SYSTEM.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = SettingsPage.STORAGE_SYSTEM.subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                text = systemBadge,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
                         }
                     }
                 }
@@ -917,29 +1154,123 @@ fun SettingsScreen(
             }
         }
 
-        // Gizlilik ve Kilit Kartı
+        // Gizlilik ve Özel Kasa Kartı
         item(key = "privacy_lock_card") {
-            SettingsGroupCard(title = "Gizlilik ve Kilit") {
+            SettingsGroupCard(
+                title = "Gizlilik ve Özel Kasa",
+                trailingBadge = {
+                    Surface(
+                        shape = CircleShape,
+                        color = if (hasPinConfigured) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        }
+                    ) {
+                        Text(
+                            text = if (hasPinConfigured) "PIN Aktif" else "PIN Yok",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (hasPinConfigured) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            ) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    // Özel Kasayı Aç
+                    Surface(
+                        onClick = onOpenVault,
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Shield,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Özel Kasayı Aç",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (vaultItemCount > 0) {
+                                        "$vaultItemCount gizli medya • .nomedia ile korunuyor"
+                                    } else {
+                                        "Gizli medya kasasına erişin (.nomedia)"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                    )
+
                     SettingsSwitchRow(
                         icon = Icons.Rounded.Lock,
                         title = "Uygulama Kilidi (PIN / Biyometri)",
                         subtitle = "Uygulama açılışında PIN veya cihaz kilidi doğrulaması ister",
                         checked = settings.appLockEnabled,
                         onCheckedChange = { enabled ->
-                            if (enabled && !PinHashUtil.hasPinConfigured(context)) {
-                                enableLockAfterPinSetup = true
-                                showPinSetupDialog = true
+                            if (enabled) {
+                                if (!hasPinConfigured) {
+                                    pendingPinAction = PendingPinAction.ENABLE_APP_LOCK
+                                    activePinFlowMode = PinFlowMode.CREATE
+                                } else {
+                                    onSetAppLockEnabled(true)
+                                }
                             } else {
-                                onSetAppLockEnabled(enabled)
+                                if (hasPinConfigured) {
+                                    pendingPinAction = PendingPinAction.DISABLE_APP_LOCK
+                                    activePinFlowMode = PinFlowMode.VERIFY_TO_DISABLE
+                                } else {
+                                    onSetAppLockEnabled(false)
+                                }
                             }
                         }
                     )
 
                     OutlinedButton(
                         onClick = {
-                            enableLockAfterPinSetup = false
-                            showPinSetupDialog = true
+                            pendingPinAction = PendingPinAction.CREATE_OR_CHANGE_PIN
+                            activePinFlowMode = if (hasPinConfigured) {
+                                PinFlowMode.CHANGE
+                            } else {
+                                PinFlowMode.CREATE
+                            }
                         },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -947,20 +1278,43 @@ fun SettingsScreen(
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Lock,
+                            imageVector = Icons.Rounded.Key,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = if (PinHashUtil.hasPinConfigured(context)) {
-                                "PIN Kodunu Değiştir"
-                            } else {
-                                "PIN Kodu Belirle"
-                            },
+                            text = if (hasPinConfigured) "PIN Kodunu Değiştir" else "PIN Kodu Belirle",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold
                         )
+                    }
+
+                    if (hasPinConfigured) {
+                        OutlinedButton(
+                            onClick = {
+                                pendingPinAction = PendingPinAction.REMOVE_PIN
+                                activePinFlowMode = PinFlowMode.VERIFY_TO_DISABLE
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(42.dp),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "PIN Kodunu Kaldır",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
                     }
                 }
             }
@@ -1065,57 +1419,66 @@ fun SettingsScreen(
 
         }
 
-        // yt-dlp Güncelleme Kartı
+        // yt-dlp Güncelleme & Otomatik Güncelleme Kartı
         if (currentActivePage == SettingsPage.ENGINE_ACCOUNTS) {
         item(key = "ytdlp_update_card") {
+            val lastUpdatedLabel = remember(settings.lastYtDlpAutoUpdateAtMs) {
+                if (settings.lastYtDlpAutoUpdateAtMs > 0L) {
+                    val fmt = java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale.getDefault())
+                    "Son güncelleme: ${fmt.format(java.util.Date(settings.lastYtDlpAutoUpdateAtMs))}"
+                } else {
+                    "İlk kurulumda otomatik güncellenir"
+                }
+            }
             Surface(
-                onClick = { if (!isUpdatingYtDlp) onUpdateYtDlp() },
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Box(
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
                         modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.primaryContainer),
-                        contentAlignment = Alignment.Center
+                            .fillMaxWidth()
+                            .clickable(enabled = !isUpdatingYtDlp) { onUpdateYtDlp() }
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        if (isUpdatingYtDlp) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(22.dp),
-                                strokeWidth = 2.5.dp,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isUpdatingYtDlp) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(22.dp),
+                                    strokeWidth = 2.5.dp,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.SystemUpdateAlt,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "yt-dlp Motorunu Güncelle",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.SystemUpdateAlt,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(22.dp)
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = ytDlpUpdateMessage ?: lastUpdatedLabel,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                    }
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "yt-dlp Motorunu Güncelle",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = ytDlpUpdateMessage
-                                ?: "Yeni site destekleri ve hız iyileştirmeleri için güncelleyin",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 }
             }
@@ -1167,69 +1530,6 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    HorizontalDivider(
-                        thickness = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant
-                    )
-
-                    if (hasAvailableAppUpdate) {
-                        Button(
-                            onClick = onOpenUpdateDialog,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(42.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.SystemUpdateAlt,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Yeni Sürüm Var • Güncelle",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    } else {
-                        OutlinedButton(
-                            onClick = onCheckAppUpdate,
-                            enabled = !isCheckingAppUpdate,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(42.dp)
-                        ) {
-                            if (isCheckingAppUpdate) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (isCheckingAppUpdate) "Kontrol Ediliyor..." else "Güncelleme Kontrol Et",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                softWrap = false
                             )
                         }
                     }
@@ -1684,6 +1984,7 @@ fun InAppCookieLoginDialog(
     }
     var loadProgress by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var canGoBack by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var sessionDetected by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     var webViewRef by androidx.compose.runtime.remember {
         androidx.compose.runtime.mutableStateOf<android.webkit.WebView?>(null)
     }
@@ -1759,9 +2060,17 @@ fun InAppCookieLoginDialog(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "$activeHost • Giriş yapıp Kaydet'e basın",
+                            text = if (sessionDetected && selectedSiteIndex == 0) {
+                                "Instagram oturumu algılandı ✓ • Kaydet'e basın"
+                            } else {
+                                "$activeHost • Giriş yapıp Kaydet'e basın"
+                            },
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (sessionDetected && selectedSiteIndex == 0) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1833,9 +2142,15 @@ fun InAppCookieLoginDialog(
                         )
                         Surface(
                             onClick = {
-                                selectedSiteIndex = idx
-                                targetUrl = url
-                                activeHost = name
+                                if (selectedSiteIndex == idx) {
+                                    loadProgress = 10
+                                    webViewRef?.stopLoading()
+                                    webViewRef?.loadUrl(url)
+                                } else {
+                                    selectedSiteIndex = idx
+                                    targetUrl = url
+                                    activeHost = name
+                                }
                             },
                             shape = RoundedCornerShape(12.dp),
                             color = tabBg
@@ -1880,6 +2195,63 @@ fun InAppCookieLoginDialog(
                     }
                 }
 
+                // 3.5) 2FA / giriş sonrası siyah ara ekranda kalsa bile tek dokunuşla kaydetme banner'ı
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = sessionDetected && selectedSiteIndex == 0,
+                    enter = fadeIn(tween(220)),
+                    exit = fadeOut(tween(180))
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Instagram oturumu başarıyla açıldı ✓",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Text(
+                                    text = "Sayfa koyu görünse bile girişiniz tamamlandı.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    runCatching { android.webkit.CookieManager.getInstance().flush() }
+                                    onSaveAndClose()
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                )
+                            ) {
+                                Text(
+                                    text = "Kaydet ve Kapat",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // 4) Kenardan kenara, kırpılmamış (no-clip) gerçek mobil WebView
                 androidx.compose.ui.viewinterop.AndroidView(
                     modifier = Modifier
@@ -1904,7 +2276,9 @@ fun InAppCookieLoginDialog(
                             settings.mediaPlaybackRequiresUserGesture = false
                             settings.javaScriptCanOpenWindowsAutomatically = true
                             settings.setSupportMultipleWindows(false)
-                            settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                            settings.useWideViewPort = true
+                            settings.loadWithOverviewMode = true
+                            settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
                             settings.textZoom = 100
                             settings.allowFileAccess = false
                             settings.allowContentAccess = false
@@ -1931,7 +2305,15 @@ fun InAppCookieLoginDialog(
                                 ): Boolean {
                                     val scheme = request?.url?.scheme?.lowercase(java.util.Locale.ROOT)
                                     // Harici uygulama (intent://, instagram://, twitter://, snssdk://) geçişlerini engelle
-                                    return scheme != "http" && scheme != "https"
+                                    if (scheme != "http" && scheme != "https") {
+                                        if (activeHost.contains("instagram", ignoreCase = true) ||
+                                            request?.url?.toString()?.contains("instagram", ignoreCase = true) == true
+                                        ) {
+                                            view?.loadUrl("https://www.instagram.com/")
+                                        }
+                                        return true
+                                    }
+                                    return false
                                 }
 
                                 override fun onPageStarted(
@@ -1952,6 +2334,18 @@ fun InAppCookieLoginDialog(
                                     super.onPageFinished(view, url)
                                     canGoBack = view?.canGoBack() == true
                                     runCatching { android.webkit.CookieManager.getInstance().flush() }
+                                    val lowerUrl = url?.lowercase(java.util.Locale.ROOT).orEmpty()
+                                    if (lowerUrl.contains("instagram.com") &&
+                                        !lowerUrl.contains("/accounts/login") &&
+                                        !lowerUrl.contains("/accounts/emailsignup") &&
+                                        !lowerUrl.contains("/challenge") &&
+                                        !lowerUrl.contains("/checkpoint")
+                                    ) {
+                                        if (lowerUrl.contains("/accounts/onetap")) {
+                                            sessionDetected = true
+                                            view?.loadUrl("https://www.instagram.com/")
+                                        }
+                                    }
                                 }
                             }
                             tag = targetUrl

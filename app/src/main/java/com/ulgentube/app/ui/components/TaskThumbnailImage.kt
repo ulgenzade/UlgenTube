@@ -17,6 +17,7 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,7 +35,6 @@ import coil.compose.AsyncImage
 import com.ulgentube.app.domain.model.DownloadStatus
 import com.ulgentube.app.domain.model.DownloadTask
 import com.ulgentube.app.domain.model.MediaCategory
-import com.ulgentube.app.ui.theme.ElectricPurple
 import com.ulgentube.app.util.MediaUriHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -140,7 +140,7 @@ fun TaskThumbnailImage(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = ElectricPurple,
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(iconSize)
                 )
             }

@@ -5,6 +5,9 @@ import android.content.Context
 import android.view.ViewTreeObserver
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -12,8 +15,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,11 +30,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -40,11 +47,15 @@ import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Subscriptions
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -71,6 +82,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -86,14 +99,20 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.ulgentube.app.EngineInitState
 import com.ulgentube.app.R
 import com.ulgentube.app.domain.model.AppSettings
+import com.ulgentube.app.domain.model.DownloadStatus
 import com.ulgentube.app.domain.model.DownloadTask
 import com.ulgentube.app.domain.model.FollowedChannel
+import com.ulgentube.app.domain.model.MediaCategory
 import com.ulgentube.app.domain.model.PlatformType
 import com.ulgentube.app.player.MiniPlayerState
 import com.ulgentube.app.ui.components.DownloadItemCard
 import com.ulgentube.app.ui.components.PlatformBadge
+import com.ulgentube.app.ui.components.TaskThumbnailImage
+import com.ulgentube.app.ui.components.bounceClick
+import com.ulgentube.app.ui.components.staggeredEntrance
 import com.ulgentube.app.ui.theme.AmberWarning
 import com.ulgentube.app.ui.theme.EmeraldSuccess
+import com.ulgentube.app.util.FormatUtils
 import com.ulgentube.app.util.UrlSanitizer
 
 private val SUPPORTED_PLATFORMS = listOf(
@@ -146,6 +165,7 @@ fun HomeScreen(
     var dismissedClipboardUrl by remember { mutableStateOf<String?>(null) }
     var pendingDeleteTaskId by remember { mutableStateOf<String?>(null) }
     var showFollowChannelDialog by remember { mutableStateOf(false) }
+    var showChannelsPanel by remember { mutableStateOf(false) }
 
     val extractedBatchUrls = remember(urlInput) {
         UrlSanitizer.extractAllValidUrls(urlInput)
@@ -191,7 +211,23 @@ fun HomeScreen(
     }
 
     val recentDownloads = remember(downloads) {
-        downloads.filter { !it.isInVault }.take(3)
+        downloads.filter { !it.isInVault }.take(6)
+    }
+    val activeOrFailedRecent = remember(downloads) {
+        downloads.filter { !it.isInVault && it.status != DownloadStatus.COMPLETED }.take(2)
+    }
+    val completedRecent = remember(downloads) {
+        downloads.filter { !it.isInVault && it.status == DownloadStatus.COMPLETED }.take(6)
+    }
+    val visibleDownloadCount = remember(downloads) {
+        downloads.count { !it.isInVault }
+    }
+    val activeDownloadCount = remember(downloads) {
+        downloads.count {
+            it.status == DownloadStatus.QUEUED ||
+                it.status == DownloadStatus.DOWNLOADING ||
+                it.status == DownloadStatus.MERGING
+        }
     }
 
     LazyColumn(
@@ -247,7 +283,11 @@ fun HomeScreen(
                 },
                 onAnalyze = {
                     keyboardController?.hide()
-                    onAnalyzeUrl(urlInput)
+                    val target = urlInput.trim().ifBlank { readClipboardUrl(context).orEmpty() }
+                    if (target.isNotBlank()) {
+                        if (urlInput.isBlank()) onUrlInputChange(target)
+                        onAnalyzeUrl(target)
+                    }
                 },
                 onBatchDownload = { audioOnly ->
                     keyboardController?.hide()
@@ -256,30 +296,132 @@ fun HomeScreen(
             )
         }
 
-        // Desteklenen Platformlar Şeridi
-        item(key = "supported_platforms") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Desteklenen Platformlar",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+        // 2 Sütunlu Bento Özet Kartları (Kütüphane & Takip Edilen Kanallar)
+        item(key = "home_bento_summary") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    onClick = onViewAllDownloads,
+                    modifier = Modifier
+                        .weight(1f)
+                        .staggeredEntrance(0)
+                        .bounceClick(pressedScale = 0.96f),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer
                 ) {
-                    items(
-                        items = SUPPORTED_PLATFORMS,
-                        key = { it.name }
-                    ) { platform ->
-                        PlatformBadge(platform = platform)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "İndirmeler",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.VideoLibrary,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Text(
+                            text = if (visibleDownloadCount > 0) "$visibleDownloadCount Medya" else "Boş",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = if (activeDownloadCount > 0) {
+                                "$activeDownloadCount aktif indirme"
+                            } else {
+                                "Kütüphaneyi aç"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (activeDownloadCount > 0) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = { showChannelsPanel = !showChannelsPanel },
+                    modifier = Modifier
+                        .weight(1f)
+                        .staggeredEntrance(1)
+                        .bounceClick(pressedScale = 0.96f),
+                    shape = RoundedCornerShape(18.dp),
+                    color = if (showChannelsPanel) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainer
+                    }
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Kanallar",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.Subscriptions,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Text(
+                            text = if (followedChannels.isNotEmpty()) "${followedChannels.size} Takip" else "Kanal Ekle",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = if (showChannelsPanel) "Listeyi gizle" else "Takip & otomatik indir",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
         }
 
-        // Takip Edilen Kanallar Bölümü
+        // Takip Edilen Kanallar Bölümü (Açılır Panel)
         item(key = "followed_channels_section") {
-            Box(modifier = Modifier.animateItem()) {
+            AnimatedVisibility(
+                visible = showChannelsPanel,
+                enter = fadeIn(tween(200)) + expandVertically(),
+                exit = fadeOut(tween(150)) + shrinkVertically()
+            ) {
                 FollowedChannelsCard(
                     channels = followedChannels,
                     isChecking = isCheckingChannels,
@@ -301,13 +443,15 @@ fun HomeScreen(
             }
         }
 
-        // Nasıl Kullanılır İpucu Kartı
-        item(key = "how_to_use") {
-            HowToUseTipCard()
+        // Nasıl Kullanılır İpucu Kartı (Yalnızca henüz indirme yoksa görünür)
+        if (recentDownloads.isEmpty()) {
+            item(key = "how_to_use") {
+                HowToUseTipCard()
+            }
         }
 
-        // Son İndirilenler
-        if (recentDownloads.isNotEmpty()) {
+        // Son İndirilenler — Aktifler için canlı kart, tamamlananlar için Yatay Büyük Medya Carousel
+        if (activeOrFailedRecent.isNotEmpty() || completedRecent.isNotEmpty()) {
             item(key = "recent_header") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -317,6 +461,7 @@ fun HomeScreen(
                     Text(
                         text = "Son İndirilenler",
                         style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     TextButton(onClick = onViewAllDownloads) {
@@ -329,9 +474,36 @@ fun HomeScreen(
                 }
             }
 
+            if (completedRecent.isNotEmpty()) {
+                item(key = "recent_media_carousel") {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(
+                            items = completedRecent,
+                            key = { "carousel_${it.id}" }
+                        ) { task ->
+                            val isPlayingHere = miniPlayerState.currentTask?.id == task.id &&
+                                miniPlayerState.isPlaying
+                            RecentMediaCarouselCard(
+                                task = task,
+                                isPlayingInMiniPlayer = isPlayingHere,
+                                onPrimaryClick = {
+                                    when (task.category) {
+                                        MediaCategory.AUDIO -> onPlayAudio(task)
+                                        MediaCategory.VIDEO, MediaCategory.IMAGE -> onPreviewMedia(task)
+                                    }
+                                },
+                                onLongPress = { pendingDeleteTaskId = task.id }
+                            )
+                        }
+                    }
+                }
+            }
+
             items(
-                items = recentDownloads,
-                key = { "recent_${it.id}" }
+                items = activeOrFailedRecent,
+                key = { "recent_active_${it.id}" }
             ) { task ->
                 val isPlayingHere = miniPlayerState.currentTask?.id == task.id &&
                     miniPlayerState.isPlaying
@@ -349,6 +521,27 @@ fun HomeScreen(
                     onToggleVault = onToggleVault,
                     modifier = Modifier.animateItem()
                 )
+            }
+        }
+
+        // Desteklenen Platformlar Şeridi (Alt Özet)
+        item(key = "supported_platforms") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Desteklenen Platformlar",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(
+                        items = SUPPORTED_PLATFORMS,
+                        key = { it.name }
+                    ) { platform ->
+                        PlatformBadge(platform = platform)
+                    }
+                }
             }
         }
 
@@ -443,9 +636,8 @@ private fun EngineStatusChip(
         when (state) {
             is EngineInitState.Ready -> {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = EmeraldSuccess.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.35f))
+                    shape = CircleShape,
+                    color = EmeraldSuccess.copy(alpha = 0.14f)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -533,8 +725,7 @@ private fun ClipboardDetectedCard(
 
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+        color = MaterialTheme.colorScheme.surfaceContainer
     ) {
         Column(
             modifier = Modifier
@@ -596,7 +787,8 @@ private fun ClipboardDetectedCard(
                 onClick = onAnalyze,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(42.dp),
+                    .height(42.dp)
+                    .bounceClick(pressedScale = 0.96f),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
@@ -624,72 +816,90 @@ private fun UrlInputHeroCard(
     onBatchDownload: (Boolean) -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .animateContentSize(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                )
                 .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
                 text = "Video, Müzik veya Fotoğraf İndir",
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface
             )
 
-            OutlinedTextField(
-                value = urlInput,
-                onValueChange = onUrlInputChange,
-                modifier = Modifier.fillMaxWidth(),
-                placeholder = {
-                    Text(
-                        text = "Bağlantıyı buraya yapıştırın...",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                },
-                leadingIcon = {
+            // Konsept C Kapsül Giriş Çubuğu
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.Link,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
                     )
-                },
-                trailingIcon = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (urlInput.isNotBlank()) {
-                            IconButton(onClick = onClear) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Temizle",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        } else {
-                            IconButton(onClick = onPaste) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ContentPaste,
-                                    contentDescription = "Yapıştır",
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (urlInput.isEmpty()) {
+                            Text(
+                                text = "Bağlantıyı buraya yapıştır...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        BasicTextField(
+                            value = urlInput,
+                            onValueChange = onUrlInputChange,
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                color = MaterialTheme.colorScheme.onSurface
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                            keyboardActions = KeyboardActions(onGo = { onAnalyze() }),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (urlInput.isNotBlank()) {
+                        IconButton(
+                            onClick = onClear,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Temizle",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
-                },
-                maxLines = 3,
-                shape = RoundedCornerShape(12.dp),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                keyboardActions = KeyboardActions(onGo = { onAnalyze() }),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer
-                )
-            )
+                }
+            }
 
             // Çoklu Link (Batch URL) Hızlı Çubuğu
             AnimatedVisibility(
@@ -698,7 +908,7 @@ private fun UrlInputHeroCard(
                 exit = fadeOut() + shrinkVertically()
             ) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh
                 ) {
                     Column(
@@ -721,8 +931,9 @@ private fun UrlInputHeroCard(
                                 onClick = { onBatchDownload(false) },
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(42.dp),
-                                shape = RoundedCornerShape(12.dp),
+                                    .height(42.dp)
+                                    .bounceClick(pressedScale = 0.96f),
+                                shape = CircleShape,
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = MaterialTheme.colorScheme.primary,
                                     contentColor = MaterialTheme.colorScheme.onPrimary
@@ -746,8 +957,9 @@ private fun UrlInputHeroCard(
                                 onClick = { onBatchDownload(true) },
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(42.dp),
-                                shape = RoundedCornerShape(12.dp),
+                                    .height(42.dp)
+                                    .bounceClick(pressedScale = 0.96f),
+                                shape = CircleShape,
                                 border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline),
                                 contentPadding = PaddingValues(horizontal = 8.dp)
                             ) {
@@ -770,31 +982,77 @@ private fun UrlInputHeroCard(
                 }
             }
 
-            Button(
-                onClick = onAnalyze,
-                enabled = urlInput.isNotBlank(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            // Konsept C Çift Kapsül Aksiyon Satırı
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Download,
-                    contentDescription = null,
-                    modifier = Modifier.size(19.dp)
-                )
-                Spacer(modifier = Modifier.size(8.dp))
-                Text(
-                    text = "Analiz Et & İndir",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
+                Button(
+                    onClick = onAnalyze,
+                    modifier = Modifier
+                        .weight(1.35f)
+                        .height(48.dp)
+                        .bounceClick(pressedScale = 0.96f),
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Download,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.size(6.dp))
+                    Text(
+                        text = "Seçenekleri Aç",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Surface(
+                    onClick = { if (urlInput.isNotBlank()) onClear() else onPaste() },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .bounceClick(pressedScale = 0.96f),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        AnimatedContent(
+                            targetState = urlInput.isNotBlank(),
+                            transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(110)) },
+                            label = "hero_secondary_action"
+                        ) { hasText ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (hasText) Icons.Rounded.Close else Icons.Rounded.ContentPaste,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (hasText) "Temizle" else "Yapıştır",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1100,12 +1358,129 @@ private fun FollowChannelDialog(
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun RecentMediaCarouselCard(
+    task: DownloadTask,
+    isPlayingInMiniPlayer: Boolean,
+    onPrimaryClick: () -> Unit,
+    onLongPress: () -> Unit
+) {
+    val sizeText = remember(task.fileSizeBytes) {
+        FormatUtils.formatBytes(task.fileSizeBytes)
+    }
+    val metaLine = remember(task.platform, sizeText) {
+        listOfNotNull(
+            task.platform.displayName,
+            sizeText.takeIf { it.isNotBlank() }
+        ).joinToString(" · ")
+    }
+    val badgeText = remember(task.formatLabel, task.targetExtension) {
+        task.formatLabel.substringBefore(" • ").trim().ifBlank {
+            task.targetExtension.uppercase()
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier
+            .width(220.dp)
+            .bounceClick(pressedScale = 0.96f)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .combinedClickable(
+                    onClick = onPrimaryClick,
+                    onLongClick = onLongPress
+                )
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(122.dp)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                contentAlignment = Alignment.Center
+            ) {
+                TaskThumbnailImage(
+                    task = task,
+                    modifier = Modifier.fillMaxSize(),
+                    iconSize = 32.dp
+                )
+
+                // Sol üst kalite/format hapı
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.65f),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(10.dp)
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+
+                // Merkez Play / Pause dairesi
+                if (task.category == MediaCategory.VIDEO || task.category == MediaCategory.AUDIO) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isPlayingInMiniPlayer) {
+                                Icons.Rounded.Pause
+                            } else {
+                                Icons.Rounded.PlayArrow
+                            },
+                            contentDescription = if (isPlayingInMiniPlayer) "Duraklat" else "Oynat",
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = task.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = metaLine,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun HowToUseTipCard() {
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+        color = MaterialTheme.colorScheme.surfaceContainer
     ) {
         Row(
             modifier = Modifier

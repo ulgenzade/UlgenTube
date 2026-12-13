@@ -136,7 +136,7 @@ interface DownloadDao {
     @Query("SELECT * FROM downloads WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): DownloadEntity?
 
-    @Query("SELECT * FROM downloads WHERE url = :url AND status = 'COMPLETED' ORDER BY createdAt DESC LIMIT 1")
+    @Query("SELECT * FROM downloads WHERE url = :url AND status = 'COMPLETED' AND isInVault = 0 ORDER BY createdAt DESC LIMIT 1")
     suspend fun findCompletedByUrl(url: String): DownloadEntity?
 
     @Query("SELECT * FROM downloads WHERE status IN ('QUEUED', 'DOWNLOADING', 'MERGING') ORDER BY createdAt ASC")

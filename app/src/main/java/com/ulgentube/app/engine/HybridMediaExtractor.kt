@@ -287,10 +287,10 @@ class HybridMediaExtractor(
     }
 
     /**
-     * Instagram gönderileri için 3 aşamalı Snaptube tarzı çözümleme:
-     * 1) Hızlı HTTP Proxy (`vxinstagram`/`eeinstagram`) / Bot HTML (`facebookexternalhit`) / GraphQL / Embed ([SocialImageExtractor])
-     * 2) Görünmez Android WebView + CDN `.mp4` ağ yakalayıcı ([WebViewMediaSniffer])
-     * 3) `yt-dlp` (varsa `cookies.txt` ile)
+     * Instagram gönderileri için hesap-güvenli, anonim-öncelikli ve tek oturumlu çözümleme:
+     * 1) Anonim Hızlı HTTP Proxy (`vxinstagram`/`eeinstagram`) / Misafir GraphQL / Embed ([SocialImageExtractor])
+     * 2) Tek oturumlu istemci: `yt-dlp` (`useCookies = hasSession`, `--sleep-requests 1`, `--retries 1`)
+     * 3) Yalnızca oturum yoksa son çare anonim WebView ([WebViewMediaSniffer])
      */
     private suspend fun analyzeInstagramFast(url: String): ExtractedMedia {
         if (SocialImageExtractor.isInstagramStoryOrProfileUrl(url)) {
@@ -300,9 +300,25 @@ class HybridMediaExtractor(
         val settings = settingsRepository?.getCurrentSettings()
         val cookiesEnabled = settings?.cookiesEnabled ?: true
         val hasSession = cookiesEnabled && cookieRepository?.hasInstagramAuthCookies() == true
-        val hasInstagramCookies = cookiesEnabled && cookieRepository?.hasCookiesForPlatform(PlatformType.INSTAGRAM) == true
+
+        val decodedUrl = runCatching { java.net.URLDecoder.decode(url, "UTF-8") }.getOrDefault(url)
+        val shortcodeRegex = Regex("""instagram\.com/(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
+        val shortcode = shortcodeRegex.find(url)?.groupValues?.getOrNull(1)
+            ?: shortcodeRegex.find(decodedUrl)?.groupValues?.getOrNull(1)
+        val isReelUrl = url.contains("/reel", ignoreCase = true) ||
+            url.contains("/tv/", ignoreCase = true) ||
+            decodedUrl.contains("/reel", ignoreCase = true) ||
+            decodedUrl.contains("/tv/", ignoreCase = true)
+        val cleanUrl = if (!shortcode.isNullOrBlank()) {
+            val segment = if (isReelUrl) "reel" else "p"
+            "https://www.instagram.com/$segment/$shortcode/"
+        } else {
+            url
+        }
+
+        // Aşama 1: Anonim Hızlı Çıkarma (%100 çerezsiz)
         val fastResult = runCatching {
-            socialImageExtractor.extract(url, PlatformType.INSTAGRAM)
+            socialImageExtractor.extract(cleanUrl, PlatformType.INSTAGRAM)
         }
         val fastMedia = fastResult.getOrNull()
 
@@ -310,29 +326,34 @@ class HybridMediaExtractor(
             fastMedia.imageItems.size <= 1 &&
             fastMedia.videoFormats.none { !it.directUrl.isNullOrBlank() && !it.id.contains("480") && !it.id.contains("360") }
 
-        if (fastMedia != null && (!hasOnlySingleVisual || hasSession)) {
+        if (fastMedia != null && !hasOnlySingleVisual) {
             return fastMedia
         }
 
+        // Aşama 2: Tek Oturumlu İstemci (yt-dlp; oturum varsa --cookies ile)
+        val ytResult = runCatching {
+            ytDlpEngine.fetchMediaInfo(cleanUrl, PlatformType.INSTAGRAM, useCookies = hasSession)
+        }
+        if (ytResult.isSuccess) {
+            return ytResult.getOrThrow()
+        }
+
+        // Aşama 3: Yalnızca oturum yoksa anonim WebView yedeği (oturum varsa gizli WebView açılmaz)
         val ctx = appContext
-        if (ctx != null) {
-            val decodedUrl = runCatching { java.net.URLDecoder.decode(url, "UTF-8") }.getOrDefault(url)
-            val shortcodeRegex = Regex("""instagram\.com/(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
-            val shortcode = shortcodeRegex.find(url)?.groupValues?.getOrNull(1)
-                ?: shortcodeRegex.find(decodedUrl)?.groupValues?.getOrNull(1)
+        if (!hasSession && ctx != null) {
             val webViewMedia = runCatching {
                 WebViewMediaSniffer.extractInstagramWithWebView(
                     context = ctx,
-                    originalUrl = url,
+                    originalUrl = cleanUrl,
                     shortcode = shortcode,
-                    hasAuthenticatedSession = hasSession
+                    hasAuthenticatedSession = false
                 )
             }.getOrNull()
             if (webViewMedia != null && (webViewMedia.videoFormats.isNotEmpty() || webViewMedia.imageItems.isNotEmpty())) {
                 if (fastMedia != null) {
                     val webViewTotal = webViewMedia.imageItems.size + webViewMedia.videoFormats.size
                     val fastTotal = fastMedia.imageItems.size + fastMedia.videoFormats.size
-                    if (webViewTotal <= fastTotal && fastMedia.imageItems.isNotEmpty()) {
+                    if (webViewTotal <= fastTotal && fastMedia.imageItems.isNotEmpty() && webViewMedia.videoFormats.isEmpty()) {
                         return fastMedia
                     }
                 }
@@ -344,11 +365,10 @@ class HybridMediaExtractor(
             return fastMedia
         }
 
-        val ytResult = runCatching {
-            ytDlpEngine.fetchMediaInfo(url, PlatformType.INSTAGRAM, useCookies = hasInstagramCookies)
-        }
-        if (ytResult.isSuccess) {
-            return ytResult.getOrThrow()
+        val sessionAwareMessage = if (hasSession) {
+            "Instagram gönderisi çözümlenemedi. Ayarlar'dan yt-dlp motorunu güncelleyip tekrar deneyin veya gönderi gizli/kısıtlı olabilir."
+        } else {
+            "Bu Instagram gönderisi oturum gerektiriyor. Ayarlar'dan tarayıcı ile giriş yapıp tekrar deneyin."
         }
 
         val rawError = ytResult.exceptionOrNull() ?: fastResult.exceptionOrNull()
@@ -357,36 +377,30 @@ class HybridMediaExtractor(
             rawMsg.contains("empty media response", ignoreCase = true) ||
             rawMsg.contains("login required", ignoreCase = true)
         ) {
-            throw IllegalStateException(
-                "Instagram gönderisi çözümlenemedi. Oturum çerezinizin süresi dolmuş veya gönderi gizli/kısıtlı olabilir; 'Instagram ile Oturum Aç' üzerinden yeniden giriş yapıp tekrar deneyin."
-            )
+            throw IllegalStateException(sessionAwareMessage)
         }
 
         throw IllegalStateException(
             com.ulgentube.app.util.ErrorMessageSanitizer.sanitize(
                 throwable = rawError,
-                fallback = "Instagram içeriği analiz edilemedi. Ayarlar'dan 'Tarayıcı ile Giriş Yap' seçeneğiyle Instagram oturumu açabilirsiniz."
+                fallback = sessionAwareMessage
             )
         )
     }
 
     /**
      * Instagram Hikaye (`/stories/`), Öne Çıkan (`/highlights/`, `/s/`) ve Profil URL'lerini
-     * çerez destekli [YtDlpEngine] (playlist/entries) ve [SocialImageExtractor] arasında
-     * akıllıca yönlendirerek en zengin sonucu döndürür.
+     * tek oturumlu [YtDlpEngine] (`useCookies = hasSession`) ve anonim [SocialImageExtractor]
+     * arasında güvenli şekilde yönlendirir.
      */
     private suspend fun analyzeInstagramStoryOrProfile(url: String): ExtractedMedia {
         val settings = settingsRepository?.getCurrentSettings()
-        val hasInstagramCookies = (settings?.cookiesEnabled ?: true) &&
-            cookieRepository?.hasCookiesForPlatform(PlatformType.INSTAGRAM) == true
+        val cookiesEnabled = settings?.cookiesEnabled ?: true
+        val hasSession = cookiesEnabled && cookieRepository?.hasInstagramAuthCookies() == true
 
-        val ytPlaylistResult = if (hasInstagramCookies) {
-            runCatching {
-                ytDlpEngine.fetchPlaylistInfo(url, PlatformType.INSTAGRAM, useCookies = true)
-            }.getOrNull()
-        } else {
-            null
-        }
+        val ytPlaylistResult = runCatching {
+            ytDlpEngine.fetchPlaylistInfo(url, PlatformType.INSTAGRAM, useCookies = hasSession)
+        }.getOrNull()
 
         val socialResult = runCatching {
             socialImageExtractor.extract(url, PlatformType.INSTAGRAM)
@@ -418,17 +432,22 @@ class HybridMediaExtractor(
         if (socialMedia != null) return socialMedia
 
         val ytSingleResult = runCatching {
-            ytDlpEngine.fetchMediaInfo(url, PlatformType.INSTAGRAM, useCookies = hasInstagramCookies)
+            ytDlpEngine.fetchMediaInfo(url, PlatformType.INSTAGRAM, useCookies = hasSession)
         }
         if (ytSingleResult.isSuccess) {
             return ytSingleResult.getOrThrow()
         }
 
-        // Son yedek: Oturum açık dahili WebView üzerinden hikaye medyasını yakala
+        // Son yedek: Yalnızca oturum yoksa anonim WebView üzerinden yakala
         val ctx = appContext
-        if (ctx != null) {
+        if (!hasSession && ctx != null) {
             val webViewMedia = runCatching {
-                WebViewMediaSniffer.extractInstagramWithWebView(ctx, url, null)
+                WebViewMediaSniffer.extractInstagramWithWebView(
+                    context = ctx,
+                    originalUrl = url,
+                    shortcode = null,
+                    hasAuthenticatedSession = false
+                )
             }.getOrNull()
             if (webViewMedia != null && (webViewMedia.videoFormats.isNotEmpty() || webViewMedia.imageItems.isNotEmpty())) {
                 return webViewMedia
@@ -438,7 +457,7 @@ class HybridMediaExtractor(
         throw IllegalStateException(
             com.ulgentube.app.util.ErrorMessageSanitizer.sanitize(
                 throwable = ytSingleResult.exceptionOrNull() ?: socialResult.exceptionOrNull(),
-                fallback = "Instagram hikaye/profil içeriği analiz edilemedi. Ayarlar'dan Instagram oturumu açarak tekrar deneyin."
+                fallback = "Instagram hikaye/profil içeriği analiz edilemedi. Gönderi gizli veya kısıtlı olabilir."
             )
         )
     }

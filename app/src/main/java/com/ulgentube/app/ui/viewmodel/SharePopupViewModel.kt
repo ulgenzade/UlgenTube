@@ -116,7 +116,7 @@ class SharePopupViewModel(
         onStarted: () -> Unit = {}
     ) {
         container.applicationScope.launch {
-            runCatching {
+            val result = runCatching {
                 container.downloadRepository.enqueue(
                     media = media,
                     option = option,
@@ -126,7 +126,17 @@ class SharePopupViewModel(
                     embedSubtitles = embedSubtitles
                 )
             }
-            withContext(Dispatchers.Main) { onStarted() }
+            withContext(Dispatchers.Main) {
+                result.fold(
+                    onSuccess = { onStarted() },
+                    onFailure = { err ->
+                        _analyzeState.value = AnalyzeUiState.Error(
+                            message = ErrorMessageSanitizer.sanitize(err, "İndirme başlatılamadı."),
+                            originalInput = media.originalUrl
+                        )
+                    }
+                )
+            }
         }
     }
 
@@ -138,14 +148,24 @@ class SharePopupViewModel(
     ) {
         if (entries.isEmpty()) return
         container.applicationScope.launch {
-            runCatching {
+            val result = runCatching {
                 container.downloadRepository.enqueuePlaylistEntries(
                     entries = entries,
                     platform = platform,
                     audioOnly = audioOnly
                 )
             }
-            withContext(Dispatchers.Main) { onStarted() }
+            withContext(Dispatchers.Main) {
+                result.fold(
+                    onSuccess = { onStarted() },
+                    onFailure = { err ->
+                        _analyzeState.value = AnalyzeUiState.Error(
+                            message = ErrorMessageSanitizer.sanitize(err, "Oynatma listesi indirilemedi."),
+                            originalInput = entries.firstOrNull()?.url.orEmpty()
+                        )
+                    }
+                )
+            }
         }
     }
 
@@ -156,13 +176,24 @@ class SharePopupViewModel(
     ) {
         if (urls.isEmpty()) return
         container.applicationScope.launch {
-            runCatching {
+            val result = runCatching {
                 container.downloadRepository.enqueueBatchUrls(
                     urls = urls,
                     audioOnly = audioOnly
                 )
             }
-            withContext(Dispatchers.Main) { onStarted() }
+            withContext(Dispatchers.Main) {
+                result.fold(
+                    onSuccess = { onStarted() },
+                    onFailure = { err ->
+                        _batchUrls.value = emptyList()
+                        _analyzeState.value = AnalyzeUiState.Error(
+                            message = ErrorMessageSanitizer.sanitize(err, "Toplu indirme başlatılamadı."),
+                            originalInput = urls.firstOrNull().orEmpty()
+                        )
+                    }
+                )
+            }
         }
     }
 
@@ -208,8 +239,18 @@ class SharePopupViewModel(
         onStarted: () -> Unit = {}
     ) {
         container.applicationScope.launch {
-            runCatching { container.downloadRepository.enqueueImage(media, image) }
-            withContext(Dispatchers.Main) { onStarted() }
+            val result = runCatching { container.downloadRepository.enqueueImage(media, image) }
+            withContext(Dispatchers.Main) {
+                result.fold(
+                    onSuccess = { onStarted() },
+                    onFailure = { err ->
+                        _analyzeState.value = AnalyzeUiState.Error(
+                            message = ErrorMessageSanitizer.sanitize(err, "Görsel indirilemedi."),
+                            originalInput = media.originalUrl
+                        )
+                    }
+                )
+            }
         }
     }
 
@@ -218,8 +259,18 @@ class SharePopupViewModel(
         onStarted: () -> Unit = {}
     ) {
         container.applicationScope.launch {
-            runCatching { container.downloadRepository.enqueueAllImages(media) }
-            withContext(Dispatchers.Main) { onStarted() }
+            val result = runCatching { container.downloadRepository.enqueueAllImages(media) }
+            withContext(Dispatchers.Main) {
+                result.fold(
+                    onSuccess = { onStarted() },
+                    onFailure = { err ->
+                        _analyzeState.value = AnalyzeUiState.Error(
+                            message = ErrorMessageSanitizer.sanitize(err, "Görseller kuyruğa eklenemedi."),
+                            originalInput = media.originalUrl
+                        )
+                    }
+                )
+            }
         }
     }
 

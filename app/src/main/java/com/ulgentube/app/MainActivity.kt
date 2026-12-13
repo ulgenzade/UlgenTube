@@ -14,20 +14,33 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
@@ -37,16 +50,13 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -57,12 +67,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -76,9 +91,11 @@ import com.ulgentube.app.ui.components.AppUpdateDialog
 import com.ulgentube.app.ui.components.InAppMediaViewerOverlay
 import com.ulgentube.app.ui.components.MediaDownloadSheetContent
 import com.ulgentube.app.ui.components.MiniPlayerBar
+import com.ulgentube.app.ui.components.bounceClick
 import com.ulgentube.app.ui.screens.BrowserScreen
 import com.ulgentube.app.ui.screens.DownloadsScreen
 import com.ulgentube.app.ui.screens.HomeScreen
+import com.ulgentube.app.ui.screens.PrivateVaultScreen
 import com.ulgentube.app.ui.screens.SettingsScreen
 import com.ulgentube.app.ui.screens.openDownloadedFile
 import com.ulgentube.app.ui.screens.shareDownloadedFile
@@ -142,6 +159,13 @@ class MainActivity : ComponentActivity() {
         super.onUserLeaveHint()
         if (hasActiveVideoOverlay && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             enterVideoPipMode()
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isInPipModeState && !isChangingConfigurations) {
+            viewModel.lockVault()
         }
     }
 
@@ -211,6 +235,7 @@ private fun UlgenMainScaffold(
     val showUpdateDialog by viewModel.showUpdateDialog.collectAsStateWithLifecycle()
 
     var currentDestination by rememberSaveable { mutableStateOf(UlgenDestination.HOME) }
+    var showPrivateVault by rememberSaveable { mutableStateOf(false) }
     var previewTask by remember { mutableStateOf<DownloadTask?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -248,7 +273,7 @@ private fun UlgenMainScaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = MaterialTheme.colorScheme.background,
             snackbarHost = {
-                if (!isInPipMode) {
+                if (!isInPipMode && !showPrivateVault) {
                     SnackbarHost(hostState = snackbarHostState)
                 }
             },
@@ -272,77 +297,115 @@ private fun UlgenMainScaffold(
                             lyricsOverride = lyricsOverride
                         )
 
-                        HorizontalDivider(
-                            thickness = 0.5.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant
-                        )
-
-                        NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                            tonalElevation = 0.dp
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            shape = RoundedCornerShape(28.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            shadowElevation = 6.dp
                         ) {
-                            UlgenDestination.entries.forEach { destination ->
-                                val isSelected = currentDestination == destination
-                                val iconScale by animateFloatAsState(
-                                    targetValue = if (isSelected) 1.05f else 1.0f,
-                                    animationSpec = spring(
-                                        dampingRatio = Spring.DampingRatioNoBouncy,
-                                        stiffness = Spring.StiffnessMediumLow
-                                    ),
-                                    label = "nav_icon_scale"
-                                )
-                                NavigationBarItem(
-                                    selected = isSelected,
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        currentDestination = destination
-                                    },
-                                    icon = {
-                                        if (destination == UlgenDestination.DOWNLOADS && activeDownloadCount > 0) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                UlgenDestination.entries.forEach { destination ->
+                                    val isSelected = currentDestination == destination
+                                    val iconScale by animateFloatAsState(
+                                        targetValue = if (isSelected) 1.08f else 1.0f,
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                                            stiffness = Spring.StiffnessMedium
+                                        ),
+                                        label = "nav_icon_scale"
+                                    )
+                                    val pillColor by animateColorAsState(
+                                        targetValue = if (isSelected) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                        } else {
+                                            Color.Transparent
+                                        },
+                                        animationSpec = tween(220),
+                                        label = "nav_pill_color"
+                                    )
+                                    val contentTint by animateColorAsState(
+                                        targetValue = if (isSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        animationSpec = tween(200),
+                                        label = "nav_content_tint"
+                                    )
+
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .bounceClick(pressedScale = 0.92f)
+                                            .clip(RoundedCornerShape(22.dp))
+                                            .background(pillColor)
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null
+                                            ) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                currentDestination = destination
+                                            }
+                                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
                                             BadgedBox(
                                                 badge = {
-                                                    Badge(
-                                                        containerColor = MaterialTheme.colorScheme.primary,
-                                                        contentColor = MaterialTheme.colorScheme.onPrimary
+                                                    androidx.compose.animation.AnimatedVisibility(
+                                                        visible = destination == UlgenDestination.DOWNLOADS && activeDownloadCount > 0,
+                                                        enter = scaleIn(
+                                                            animationSpec = spring(
+                                                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                                                stiffness = Spring.StiffnessMedium
+                                                            )
+                                                        ) + fadeIn(tween(180)),
+                                                        exit = scaleOut(tween(140)) + fadeOut(tween(140))
                                                     ) {
-                                                        Text(text = activeDownloadCount.toString())
+                                                        Badge(
+                                                            containerColor = MaterialTheme.colorScheme.primary,
+                                                            contentColor = MaterialTheme.colorScheme.onPrimary
+                                                        ) {
+                                                            Text(text = activeDownloadCount.toString())
+                                                        }
                                                     }
                                                 }
                                             ) {
                                                 Icon(
                                                     imageVector = destination.icon,
                                                     contentDescription = destination.label,
-                                                    modifier = Modifier.graphicsLayer {
-                                                        scaleX = iconScale
-                                                        scaleY = iconScale
-                                                    }
+                                                    tint = contentTint,
+                                                    modifier = Modifier
+                                                        .size(22.dp)
+                                                        .graphicsLayer {
+                                                            scaleX = iconScale
+                                                            scaleY = iconScale
+                                                        }
                                                 )
                                             }
-                                        } else {
-                                            Icon(
-                                                imageVector = destination.icon,
-                                                contentDescription = destination.label,
-                                                modifier = Modifier.graphicsLayer {
-                                                    scaleX = iconScale
-                                                    scaleY = iconScale
-                                                }
+                                            Text(
+                                                text = destination.label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                color = contentTint,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
-                                    },
-                                    label = {
-                                        Text(
-                                            text = destination.label,
-                                            style = MaterialTheme.typography.labelMedium
-                                        )
-                                    },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                )
+                                    }
+                                }
                             }
                         }
                     }
@@ -356,12 +419,24 @@ private fun UlgenMainScaffold(
             AnimatedContent(
                 targetState = currentDestination,
                 transitionSpec = {
+                    val slideSpec = spring<androidx.compose.ui.unit.IntOffset>(
+                        dampingRatio = Spring.DampingRatioLowBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
                     if (targetState.ordinal > initialState.ordinal) {
-                        (slideInHorizontally(tween(220)) { it / 16 } + fadeIn(tween(220))) togetherWith
-                            (slideOutHorizontally(tween(150)) { -it / 16 } + fadeOut(tween(150)))
+                        (slideInHorizontally(slideSpec) { it / 5 } +
+                            fadeIn(tween(240)) +
+                            scaleIn(initialScale = 0.97f, animationSpec = tween(240))) togetherWith
+                            (slideOutHorizontally(tween(180)) { -it / 6 } +
+                                fadeOut(tween(180)) +
+                                scaleOut(targetScale = 0.98f, animationSpec = tween(180)))
                     } else {
-                        (slideInHorizontally(tween(220)) { -it / 16 } + fadeIn(tween(220))) togetherWith
-                            (slideOutHorizontally(tween(150)) { it / 16 } + fadeOut(tween(150)))
+                        (slideInHorizontally(slideSpec) { -it / 5 } +
+                            fadeIn(tween(240)) +
+                            scaleIn(initialScale = 0.97f, animationSpec = tween(240))) togetherWith
+                            (slideOutHorizontally(tween(180)) { it / 6 } +
+                                fadeOut(tween(180)) +
+                                scaleOut(targetScale = 0.98f, animationSpec = tween(180)))
                     }
                 },
                 label = "main_nav_transition"
@@ -430,12 +505,10 @@ private fun UlgenMainScaffold(
                             onPlayAudioQueue = { tasks -> viewModel.playAudioQueue(tasks, 0) },
                             onToggleFavorite = viewModel::toggleFavorite,
                             onToggleVault = viewModel::toggleVault,
+                            onOpenVault = { showPrivateVault = true },
                             onPause = viewModel::pause,
                             onPauseAll = viewModel::pauseAllActive,
                             onResumeAll = viewModel::resumeAllPaused,
-                            isVaultUnlocked = isVaultUnlocked,
-                            onUnlockVault = viewModel::unlockVault,
-                            onLockVault = viewModel::lockVault,
                             modifier = contentModifier
                         )
                     }
@@ -467,6 +540,7 @@ private fun UlgenMainScaffold(
                             onSyncWebViewCookies = viewModel::syncWebViewCookies,
                             onClearCookies = viewModel::clearCookies,
                             onUpdateYtDlp = onUpdateYtDlp,
+                            onSetYtDlpAutoUpdateInterval = viewModel::setYtDlpAutoUpdateInterval,
                             tempCacheBytes = tempCacheBytes,
                             isRefreshingPoToken = fetchingPoToken,
                             onSetMaxDownloadSpeedKbps = viewModel::setMaxDownloadSpeedKbps,
@@ -487,6 +561,9 @@ private fun UlgenMainScaffold(
                                 (appUpdateState as? AppUpdateUiState.Error)?.info != null,
                             onCheckAppUpdate = { viewModel.checkForAppUpdate(silent = false) },
                             onOpenUpdateDialog = viewModel::openUpdateDialog,
+                            vaultItemCount = downloads.count { it.isInVault },
+                            onOpenVault = { showPrivateVault = true },
+                            onShowMessage = viewModel::showInfoMessage,
                             modifier = contentModifier
                         )
                     }
@@ -501,7 +578,8 @@ private fun UlgenMainScaffold(
                 onDismissRequest = viewModel::dismissAnalyzeSheet,
                 sheetState = sheetState,
                 shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                containerColor = MaterialTheme.colorScheme.surface
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentWindowInsets = { androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0) }
             ) {
                 MediaDownloadSheetContent(
                     state = analyzeState,
@@ -570,6 +648,38 @@ private fun UlgenMainScaffold(
                     onDismiss = viewModel::dismissAnalyzeSheet
                 )
             }
+        }
+
+        // Tam Ekran Özel Kasa (Private Vault) Ekranı
+        if (showPrivateVault && !isInPipMode) {
+            PrivateVaultScreen(
+                allDownloads = downloads,
+                miniPlayerState = miniPlayerState,
+                isVaultUnlocked = isVaultUnlocked,
+                onUnlockVault = viewModel::unlockVault,
+                onLockVault = viewModel::lockVault,
+                onClose = { showPrivateVault = false },
+                onPlayAudio = viewModel::playAudio,
+                onPreviewTask = { task ->
+                    viewModel.pauseMiniPlayer()
+                    previewTask = task
+                },
+                onMoveTasksToVault = viewModel::moveTasksToVault,
+                onRemoveTasksFromVault = viewModel::removeTasksFromVault,
+                onToggleVault = viewModel::toggleVault,
+                onDeleteTask = viewModel::deleteDownload,
+                onToggleFavorite = viewModel::toggleFavorite,
+                onRunFfmpegStudioPro = viewModel::runFfmpegStudioPro,
+                onShowMessage = viewModel::showInfoMessage
+            )
+
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 16.dp)
+            )
         }
 
         // Root Box üzerinde Dahili Video Oynatıcı & Görsel Görüntüleyici Overlay (PiP uyumlu!)

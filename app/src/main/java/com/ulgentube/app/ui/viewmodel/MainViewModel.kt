@@ -12,6 +12,7 @@ import com.ulgentube.app.di.AppContainer
 import com.ulgentube.app.engine.AppUpdateInfo
 import com.ulgentube.app.engine.InstallLaunchResult
 import com.ulgentube.app.domain.model.AppSettings
+import com.ulgentube.app.domain.model.DownloadStatus
 import com.ulgentube.app.domain.model.DownloadTask
 import com.ulgentube.app.domain.model.EqualizerPreset
 import com.ulgentube.app.domain.model.ExtractedMedia
@@ -23,6 +24,7 @@ import com.ulgentube.app.domain.model.MediaFormatOption
 import com.ulgentube.app.domain.model.PlatformType
 import com.ulgentube.app.domain.model.PlaylistEntry
 import com.ulgentube.app.domain.model.ThemeMode
+import com.ulgentube.app.domain.model.YtDlpAutoUpdateInterval
 import com.ulgentube.app.player.MiniPlayerState
 import com.ulgentube.app.util.ErrorMessageSanitizer
 import com.ulgentube.app.util.FormatUtils
@@ -158,7 +160,7 @@ class MainViewModel(
                 .map { it.currentTask?.id }
                 .distinctUntilChanged()
                 .collect {
-                    _lyricsOverride.value = null
+                    _lyricsOverride.value = container.miniAudioPlayerManager.state.value.currentTask?.lyricsText
                 }
         }
         refreshTempCacheSize()
@@ -404,6 +406,59 @@ class MainViewModel(
         }
     }
 
+    /**
+     * Seçilen tamamlanmış indirmeleri topluca Özel Kasa'ya taşır.
+     */
+    fun moveTasksToVault(taskIds: List<String>) {
+        updateVaultBatch(taskIds = taskIds, moveToVault = true)
+    }
+
+    /**
+     * Seçilen gizli medyaları topluca Özel Kasa'dan galeriye/indirmelere geri çıkarır.
+     */
+    fun removeTasksFromVault(taskIds: List<String>) {
+        updateVaultBatch(taskIds = taskIds, moveToVault = false)
+    }
+
+    private fun updateVaultBatch(taskIds: List<String>, moveToVault: Boolean) {
+        val currentMap = downloads.value.associateBy { it.id }
+        val eligibleIds = taskIds.distinct().filter { id ->
+            val task = currentMap[id] ?: return@filter false
+            task.status == DownloadStatus.COMPLETED && task.isInVault != moveToVault
+        }
+        if (eligibleIds.isEmpty()) return
+
+        viewModelScope.launch {
+            var successCount = 0
+            var failureCount = 0
+            eligibleIds.forEach { id ->
+                val res = container.downloadRepository.toggleVault(id)
+                if (res.isSuccess) {
+                    successCount++
+                } else {
+                    failureCount++
+                }
+            }
+            _studioMessage.value = when {
+                successCount > 0 && failureCount == 0 -> if (moveToVault) {
+                    "$successCount medya Özel Kasaya taşındı."
+                } else {
+                    "$successCount medya Özel Kasadan çıkarıldı."
+                }
+                successCount > 0 && failureCount > 0 -> if (moveToVault) {
+                    "$successCount medya taşındı, $failureCount öğe taşınamadı."
+                } else {
+                    "$successCount medya çıkarıldı, $failureCount öğe çıkarılamadı."
+                }
+                else -> "Özel Kasa işlemi gerçekleştirilemedi."
+            }
+        }
+    }
+
+    fun showInfoMessage(message: String) {
+        _studioMessage.value = message
+    }
+
     fun fetchLyricsForTask(taskId: String) {
         if (_isFetchingLyrics.value) return
         viewModelScope.launch {
@@ -429,6 +484,10 @@ class MainViewModel(
 
     fun unlockApp() {
         _isAppUnlocked.value = true
+    }
+
+    fun lockApp() {
+        _isAppUnlocked.value = false
     }
 
     fun unlockVault() {
@@ -891,6 +950,9 @@ class MainViewModel(
             _ytDlpUpdateState.value = "yt-dlp güncellemeleri denetleniyor..."
             waitForEngineIfInitializing()
             val result = container.ytDlpEngine.updateYoutubeDL(context.applicationContext)
+            if (result.isSuccess) {
+                container.settingsRepository.setLastYtDlpAutoUpdateAtMs(System.currentTimeMillis())
+            }
             _ytDlpUpdateState.value = result.fold(
                 onSuccess = { message -> message },
                 onFailure = { error ->
@@ -900,6 +962,12 @@ class MainViewModel(
                 }
             )
             _isUpdatingYtDlp.value = false
+        }
+    }
+
+    fun setYtDlpAutoUpdateInterval(interval: YtDlpAutoUpdateInterval) {
+        viewModelScope.launch {
+            container.settingsRepository.setYtDlpAutoUpdateInterval(interval)
         }
     }
 
@@ -936,9 +1004,10 @@ class MainViewModel(
     }
 
     fun startUpdateDownloadAndInstall(context: Context) {
+        val appContext = context.applicationContext
         val state = _appUpdateState.value
         if (state is AppUpdateUiState.ReadyToInstall) {
-            when (container.appUpdateManager.installApk(context, state.apkFile)) {
+            when (container.appUpdateManager.installApk(appContext, state.apkFile)) {
                 InstallLaunchResult.LAUNCHED -> Unit
                 InstallLaunchResult.NEEDS_UNKNOWN_SOURCES_PERMISSION -> {
                     _studioMessage.value = "Kurulum iznini açtıktan sonra tekrar 'Şimdi Kur' butonuna basın."
@@ -968,7 +1037,7 @@ class MainViewModel(
             dlResult.fold(
                 onSuccess = { apkFile ->
                     _appUpdateState.value = AppUpdateUiState.ReadyToInstall(info, apkFile)
-                    when (container.appUpdateManager.installApk(context, apkFile)) {
+                    when (container.appUpdateManager.installApk(appContext, apkFile)) {
                         InstallLaunchResult.LAUNCHED -> Unit
                         InstallLaunchResult.NEEDS_UNKNOWN_SOURCES_PERMISSION -> {
                             _studioMessage.value = "Kurulum iznini açtıktan sonra tekrar 'Şimdi Kur' butonuna basın."

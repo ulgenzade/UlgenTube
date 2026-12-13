@@ -16,6 +16,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,7 +27,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 
 /**
  * Tıklanabilir kart, çip ve butonlara yaylı (spring) basma küçülmesi efekti ekler.
@@ -59,6 +63,44 @@ fun Modifier.bounceClick(
                 }
             }
         }
+}
+
+/**
+ * Liste ve Bento kartlarına kademeli (staggered) giriş animasyonu ekler.
+ * Yalnızca `graphicsLayer` alfa ve dikey kayma kullandığı için yeniden düzenleme (layout thrashing) üretmez.
+ */
+fun Modifier.staggeredEntrance(
+    index: Int,
+    stepDelayMs: Long = 45L
+): Modifier = composed {
+    var visible by remember { mutableStateOf(false) }
+    val density = LocalDensity.current
+    val initialOffsetPx = remember(density) { with(density) { 18.dp.toPx() } }
+
+    LaunchedEffect(Unit) {
+        val clampedDelay = index.coerceIn(0, 5) * stepDelayMs
+        if (clampedDelay > 0L) delay(clampedDelay)
+        visible = true
+    }
+
+    val alpha by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = tween(durationMillis = 280),
+        label = "stagger_alpha"
+    )
+    val offsetY by animateFloatAsState(
+        targetValue = if (visible) 0f else initialOffsetPx,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioLowBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "stagger_offset_y"
+    )
+
+    this.graphicsLayer {
+        this.alpha = alpha
+        this.translationY = offsetY
+    }
 }
 
 /**

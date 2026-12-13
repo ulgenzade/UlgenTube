@@ -68,10 +68,6 @@ import com.ulgentube.app.service.ClipboardQuickTileService
 import com.ulgentube.app.ui.components.MediaDownloadSheetContent
 import com.ulgentube.app.ui.components.PlatformBadge
 import com.ulgentube.app.ui.screens.openDownloadedFile
-import com.ulgentube.app.ui.theme.CoralPink
-import com.ulgentube.app.ui.theme.ElectricPurple
-import com.ulgentube.app.ui.theme.UlgenCardHighlightGradient
-import com.ulgentube.app.ui.theme.UlgenPrimaryGradient
 import com.ulgentube.app.ui.theme.UlgenTubeTheme
 import com.ulgentube.app.ui.viewmodel.AnalyzeUiState
 import com.ulgentube.app.ui.viewmodel.SharePopupViewModel
@@ -141,7 +137,8 @@ class SharePopupActivity : ComponentActivity() {
                                 sheetState = sheetState,
                                 shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
                                 containerColor = MaterialTheme.colorScheme.surface,
-                                scrimColor = Color.Black.copy(alpha = 0.45f)
+                                scrimColor = Color.Black.copy(alpha = 0.45f),
+                                contentWindowInsets = { androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0) }
                             ) {
                                 BatchUrlsSheetContent(
                                     urls = batchUrls,
@@ -185,7 +182,8 @@ class SharePopupActivity : ComponentActivity() {
                                 sheetState = sheetState,
                                 shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
                                 containerColor = MaterialTheme.colorScheme.surface,
-                                scrimColor = Color.Black.copy(alpha = 0.45f)
+                                scrimColor = Color.Black.copy(alpha = 0.45f),
+                                contentWindowInsets = { androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0) }
                             ) {
                                 MediaDownloadSheetContent(
                                     state = analyzeState,
@@ -381,13 +379,12 @@ private fun ZeroFrictionMiniCapsule(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.2.dp, ElectricPurple.copy(alpha = 0.55f)),
-        shadowElevation = 10.dp
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 8.dp
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(UlgenCardHighlightGradient)
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -399,13 +396,13 @@ private fun ZeroFrictionMiniCapsule(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(UlgenPrimaryGradient),
+                        .background(MaterialTheme.colorScheme.primary),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Bolt,
                         contentDescription = null,
-                        tint = Color.White,
+                        tint = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.size(21.dp)
                     )
                 }
@@ -435,7 +432,7 @@ private fun ZeroFrictionMiniCapsule(
                     Icon(
                         imageVector = Icons.Rounded.Tune,
                         contentDescription = null,
-                        tint = CoralPink,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
@@ -443,7 +440,7 @@ private fun ZeroFrictionMiniCapsule(
                         text = "Kalite Değiştir",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
-                        color = CoralPink
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
 
@@ -466,7 +463,7 @@ private fun ZeroFrictionMiniCapsule(
                     .fillMaxWidth()
                     .height(5.dp)
                     .clip(RoundedCornerShape(4.dp)),
-                color = CoralPink,
+                color = MaterialTheme.colorScheme.primary,
                 trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                 strokeCap = StrokeCap.Round
             )
@@ -501,13 +498,13 @@ private fun BatchUrlsSheetContent(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(UlgenPrimaryGradient),
+                        .background(MaterialTheme.colorScheme.primary),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Link,
                         contentDescription = null,
-                        tint = Color.White,
+                        tint = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.size(21.dp)
                     )
                 }
@@ -579,34 +576,24 @@ private fun BatchUrlsSheetContent(
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp),
-                shape = RoundedCornerShape(15.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
-                contentPadding = PaddingValues()
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                contentPadding = PaddingValues(horizontal = 8.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(UlgenPrimaryGradient, RoundedCornerShape(15.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Videocam,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "Tümünü Video İndir",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White
-                        )
-                    }
-                }
+                Icon(
+                    imageVector = Icons.Rounded.Videocam,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Tümünü Video İndir",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
             }
 
             OutlinedButton(
@@ -614,14 +601,14 @@ private fun BatchUrlsSheetContent(
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp),
-                shape = RoundedCornerShape(15.dp),
-                border = BorderStroke(1.dp, ElectricPurple.copy(alpha = 0.55f)),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 contentPadding = PaddingValues(horizontal = 8.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.MusicNote,
                     contentDescription = null,
-                    tint = CoralPink,
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(5.dp))

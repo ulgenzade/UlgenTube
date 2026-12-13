@@ -84,6 +84,7 @@ import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -98,6 +99,8 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -166,9 +169,9 @@ import com.ulgentube.app.domain.model.MediaCategory
 import com.ulgentube.app.player.SubtitleCue
 import com.ulgentube.app.player.SubtitleParser
 import com.ulgentube.app.player.SubtitleTrackItem
-import com.ulgentube.app.ui.theme.CoralPink
-import com.ulgentube.app.ui.theme.ElectricPurple
-import com.ulgentube.app.ui.theme.UlgenPrimaryGradient
+import com.ulgentube.app.ui.theme.DarkBackground
+import com.ulgentube.app.ui.theme.DarkSurface
+import com.ulgentube.app.ui.theme.TurquoiseAccent
 import com.ulgentube.app.util.FormatUtils
 import com.ulgentube.app.util.MediaUriHelper
 import kotlinx.coroutines.Dispatchers
@@ -681,6 +684,9 @@ private fun InAppVideoPlayerContent(
 
     // Diyalog penceresi ve Activity yönelim yaşam döngüsü yönetimi
     DisposableEffect(dialogWindow, view, activity) {
+        val controller = dialogWindow?.let { WindowInsetsControllerCompat(it, view) }
+        val prevLightStatus = controller?.isAppearanceLightStatusBars
+        val prevLightNav = controller?.isAppearanceLightNavigationBars
         if (!latestIsInPipMode) {
             dialogWindow?.let { configureEdgeToEdgeDialogWindow(it, view) }
         }
@@ -690,8 +696,14 @@ private fun InAppVideoPlayerContent(
                 win.attributes = win.attributes.apply {
                     screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
                 }
-                WindowInsetsControllerCompat(win, view)
-                    .show(WindowInsetsCompat.Type.systemBars())
+                val disposeController = WindowInsetsControllerCompat(win, view)
+                if (prevLightStatus != null) {
+                    disposeController.isAppearanceLightStatusBars = prevLightStatus
+                }
+                if (prevLightNav != null) {
+                    disposeController.isAppearanceLightNavigationBars = prevLightNav
+                }
+                disposeController.show(WindowInsetsCompat.Type.systemBars())
             }
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
@@ -1328,7 +1340,7 @@ private fun InAppVideoPlayerContent(
         // Yüklenme göstergesi
         if (isBuffering && !hasError) {
             CircularProgressIndicator(
-                color = CoralPink,
+                color = TurquoiseAccent,
                 strokeWidth = 3.dp,
                 modifier = Modifier.size(if (isInPipMode) 28.dp else 44.dp)
             )
@@ -1483,7 +1495,8 @@ private fun InAppVideoPlayerContent(
                             .bounceClick(pressedScale = 0.90f)
                             .size(52.dp)
                             .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.56f))
+                            .background(DarkSurface.copy(alpha = 0.72f))
+                            .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Replay10,
@@ -1508,9 +1521,10 @@ private fun InAppVideoPlayerContent(
                         },
                         modifier = Modifier
                             .bounceClick(pressedScale = 0.92f)
-                            .size(68.dp)
+                            .size(72.dp)
                             .clip(CircleShape)
-                            .background(UlgenPrimaryGradient)
+                            .background(TurquoiseAccent)
+                            .border(2.dp, Color.White.copy(alpha = 0.25f), CircleShape)
                     ) {
                         Icon(
                             imageVector = when {
@@ -1523,8 +1537,8 @@ private fun InAppVideoPlayerContent(
                                 isEnded -> "Yeniden Oynat"
                                 else -> "Oynat"
                             },
-                            tint = Color.White,
-                            modifier = Modifier.size(36.dp)
+                            tint = DarkBackground,
+                            modifier = Modifier.size(38.dp)
                         )
                     }
 
@@ -1534,7 +1548,8 @@ private fun InAppVideoPlayerContent(
                             .bounceClick(pressedScale = 0.90f)
                             .size(52.dp)
                             .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.56f))
+                            .background(DarkSurface.copy(alpha = 0.72f))
+                            .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Forward10,
@@ -1607,7 +1622,7 @@ private fun InAppVideoPlayerContent(
                             start = 16.dp + safeStartPadding,
                             end = 16.dp + safeEndPadding,
                             top = 10.dp,
-                            bottom = safeBottomPadding
+                            bottom = safeBottomPadding + 8.dp
                         )
                 ) {
                     Row(
@@ -1615,12 +1630,19 @@ private fun InAppVideoPlayerContent(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(
-                            text = timeLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White
-                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.48f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
+                        ) {
+                            Text(
+                                text = timeLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -1634,16 +1656,16 @@ private fun InAppVideoPlayerContent(
                                 },
                                 shape = RoundedCornerShape(10.dp),
                                 color = if (showQualityMenu || selectedTrackQualityId != null) {
-                                    ElectricPurple.copy(alpha = 0.42f)
+                                    TurquoiseAccent.copy(alpha = 0.24f)
                                 } else {
                                     Color.White.copy(alpha = 0.14f)
                                 },
                                 border = BorderStroke(
                                     width = 1.dp,
                                     color = if (showQualityMenu || selectedTrackQualityId != null) {
-                                        CoralPink.copy(alpha = 0.85f)
+                                        TurquoiseAccent.copy(alpha = 0.65f)
                                     } else {
-                                        Color.White.copy(alpha = 0.24f)
+                                        Color.White.copy(alpha = 0.20f)
                                     }
                                 ),
                                 modifier = Modifier.bounceClick(pressedScale = 0.94f)
@@ -1657,7 +1679,7 @@ private fun InAppVideoPlayerContent(
                                         imageVector = Icons.Rounded.HighQuality,
                                         contentDescription = "Video Kalitesi",
                                         tint = if (activeQualityInfo.shortSidePx >= 720) {
-                                            CoralPink
+                                            TurquoiseAccent
                                         } else {
                                             Color.White
                                         },
@@ -1683,7 +1705,7 @@ private fun InAppVideoPlayerContent(
                                 Icon(
                                     imageVector = Icons.Rounded.ClosedCaption,
                                     contentDescription = "Altyazı (.srt / .vtt)",
-                                    tint = if (selectedSubtitleUri != null) CoralPink else Color.White,
+                                    tint = if (selectedSubtitleUri != null) TurquoiseAccent else Color.White,
                                     modifier = Modifier.size(21.dp)
                                 )
                             }
@@ -1703,7 +1725,7 @@ private fun InAppVideoPlayerContent(
                                         Icons.AutoMirrored.Rounded.VolumeUp
                                     },
                                     contentDescription = if (isMuted) "Sesi Aç" else "Sessize Al",
-                                    tint = if (isMuted) CoralPink else Color.White,
+                                    tint = if (isMuted) TurquoiseAccent else Color.White,
                                     modifier = Modifier.size(21.dp)
                                 )
                             }
@@ -1730,7 +1752,7 @@ private fun InAppVideoPlayerContent(
                                     } else {
                                         "Ekranı Doldur"
                                     },
-                                    tint = if (isFillScreen) CoralPink else Color.White,
+                                    tint = if (isFillScreen) TurquoiseAccent else Color.White,
                                     modifier = Modifier.size(21.dp)
                                 )
                             }
@@ -1797,8 +1819,8 @@ private fun InAppVideoPlayerContent(
         ) {
             Surface(
                 shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.80f),
-                border = BorderStroke(1.dp, ElectricPurple.copy(alpha = 0.70f))
+                color = Color.Black.copy(alpha = 0.82f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
@@ -1814,7 +1836,7 @@ private fun InAppVideoPlayerContent(
                     Icon(
                         imageVector = Icons.Rounded.FastForward,
                         contentDescription = null,
-                        tint = CoralPink,
+                        tint = TurquoiseAccent,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -1845,7 +1867,7 @@ private fun InAppVideoPlayerContent(
                         Icon(
                             imageVector = hud.icon,
                             contentDescription = null,
-                            tint = CoralPink,
+                            tint = TurquoiseAccent,
                             modifier = Modifier.size(20.dp)
                         )
                         Box(
@@ -1859,7 +1881,7 @@ private fun InAppVideoPlayerContent(
                                 modifier = Modifier
                                     .fillMaxHeight()
                                     .fillMaxWidth(hud.progress.coerceIn(0f, 1f))
-                                    .background(UlgenPrimaryGradient)
+                                    .background(TurquoiseAccent)
                             )
                         }
                         Text(
@@ -1915,7 +1937,7 @@ private fun InAppVideoPlayerContent(
                 },
                 shape = CircleShape,
                 color = Color.Black.copy(alpha = 0.84f),
-                border = BorderStroke(1.dp, ElectricPurple.copy(alpha = 0.75f)),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
                 modifier = Modifier.bounceClick(pressedScale = 0.94f)
             ) {
                 Row(
@@ -1926,7 +1948,7 @@ private fun InAppVideoPlayerContent(
                     Icon(
                         imageVector = Icons.Rounded.Lock,
                         contentDescription = null,
-                        tint = CoralPink,
+                        tint = TurquoiseAccent,
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
@@ -2124,9 +2146,6 @@ private fun YouTubeSeekBar(
     )
 
     val clampedProgress = progress.coerceIn(0f, 1f)
-    val activeBrush = remember {
-        Brush.horizontalGradient(colors = listOf(CoralPink, ElectricPurple))
-    }
 
     Box(
         modifier = modifier
@@ -2172,11 +2191,11 @@ private fun YouTubeSeekBar(
                 cornerRadius = cornerRadius
             )
 
-            // Oynanan kısım (CoralPink -> ElectricPurple gradient)
+            // Oynanan kısım (Düz Turkuaz vurgu)
             val playedWidth = (size.width * clampedProgress).coerceIn(0f, size.width)
             if (playedWidth > 0f) {
                 drawRoundRect(
-                    brush = activeBrush,
+                    color = TurquoiseAccent,
                     topLeft = Offset(0f, barY),
                     size = Size(playedWidth, barH),
                     cornerRadius = cornerRadius
@@ -2190,13 +2209,13 @@ private fun YouTubeSeekBar(
 
             if (isDragging) {
                 drawCircle(
-                    color = CoralPink.copy(alpha = 0.30f),
+                    color = TurquoiseAccent.copy(alpha = 0.28f),
                     radius = thumbRadius * 1.45f,
                     center = Offset(thumbCenterX, thumbCenterY)
                 )
             }
             drawCircle(
-                color = CoralPink,
+                color = TurquoiseAccent,
                 radius = thumbRadius,
                 center = Offset(thumbCenterX, thumbCenterY)
             )
@@ -2213,8 +2232,8 @@ private fun YouTubeSeekBar(
 
             Surface(
                 shape = CircleShape,
-                color = Color(0xFF10141E).copy(alpha = 0.94f),
-                border = BorderStroke(1.dp, ElectricPurple.copy(alpha = 0.70f)),
+                color = DarkBackground.copy(alpha = 0.94f),
+                border = BorderStroke(1.dp, TurquoiseAccent.copy(alpha = 0.65f)),
                 modifier = Modifier
                     .onSizeChanged { pillWidthPx = it.width.toFloat() }
                     .graphicsLayer {
@@ -2255,6 +2274,8 @@ private fun VideoPlayerTopBar(
     onOpenExternal: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var showMoreMenu by remember { mutableStateOf(false) }
+
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -2265,24 +2286,33 @@ private fun VideoPlayerTopBar(
             )
             .statusBarsPadding()
             .displayCutoutPadding()
-            .padding(horizontal = 6.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        IconButton(
+        Surface(
             onClick = onDismiss,
-            modifier = Modifier.size(40.dp)
+            shape = CircleShape,
+            color = Color.Black.copy(alpha = 0.45f),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+            modifier = Modifier
+                .size(40.dp)
+                .bounceClick(pressedScale = 0.90f)
         ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                contentDescription = "Kapat",
-                tint = Color.White
-            )
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Kapat",
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
 
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 4.dp)
+                .padding(horizontal = 2.dp)
         ) {
             Text(
                 text = title,
@@ -2303,97 +2333,165 @@ private fun VideoPlayerTopBar(
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(1.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Surface(
                 onClick = onOpenSpeedMenu,
                 shape = RoundedCornerShape(10.dp),
-                color = ElectricPurple.copy(alpha = 0.34f),
-                border = BorderStroke(1.dp, ElectricPurple.copy(alpha = 0.72f))
+                color = TurquoiseAccent.copy(alpha = 0.22f),
+                border = BorderStroke(1.dp, TurquoiseAccent.copy(alpha = 0.60f)),
+                modifier = Modifier.bounceClick(pressedScale = 0.94f)
             ) {
                 Text(
                     text = speedLabel,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp)
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
                 )
             }
 
-            IconButton(
-                onClick = onRequestPip,
-                modifier = Modifier.size(34.dp)
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = Color.Black.copy(alpha = 0.42f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.PictureInPictureAlt,
-                    contentDescription = "Resim İçinde Resim (PiP)",
-                    tint = Color.White,
-                    modifier = Modifier.size(19.dp)
-                )
-            }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
+                ) {
+                    IconButton(
+                        onClick = onToggleLock,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                            contentDescription = "Ekranı Kilitle",
+                            tint = Color.White,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
 
-            IconButton(
-                onClick = onSwitchToBackgroundAudio,
-                modifier = Modifier.size(34.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Headphones,
-                    contentDescription = "Arka Planda Ses Olarak Dinle",
-                    tint = Color.White,
-                    modifier = Modifier.size(19.dp)
-                )
-            }
+                    Box {
+                        IconButton(
+                            onClick = { showMoreMenu = true },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = "Diğer Seçenekler",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
 
-            IconButton(
-                onClick = onToggleLoop,
-                modifier = Modifier.size(34.dp)
-            ) {
-                Icon(
-                    imageVector = if (loopEnabled) {
-                        Icons.Rounded.RepeatOne
-                    } else {
-                        Icons.Rounded.Repeat
-                    },
-                    contentDescription = if (loopEnabled) "Döngüyü Kapat" else "Tekrarla",
-                    tint = if (loopEnabled) CoralPink else Color.White,
-                    modifier = Modifier.size(19.dp)
-                )
-            }
-
-            IconButton(
-                onClick = onToggleLock,
-                modifier = Modifier.size(34.dp)
-            ) {
-                Icon(
-                    imageVector = if (isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
-                    contentDescription = "Ekranı Kilitle",
-                    tint = Color.White,
-                    modifier = Modifier.size(19.dp)
-                )
-            }
-
-            IconButton(
-                onClick = onShare,
-                modifier = Modifier.size(34.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Share,
-                    contentDescription = "Paylaş",
-                    tint = Color.White,
-                    modifier = Modifier.size(19.dp)
-                )
-            }
-
-            IconButton(
-                onClick = onOpenExternal,
-                modifier = Modifier.size(34.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                    contentDescription = "Harici Uygulamada Aç",
-                    tint = Color.White,
-                    modifier = Modifier.size(19.dp)
-                )
+                        DropdownMenu(
+                            expanded = showMoreMenu,
+                            onDismissRequest = { showMoreMenu = false },
+                            containerColor = DarkSurface
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Resim İçinde Resim (PiP)",
+                                        color = Color.White
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PictureInPictureAlt,
+                                        contentDescription = null,
+                                        tint = TurquoiseAccent
+                                    )
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onRequestPip()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Arka Planda Ses Dinle",
+                                        color = Color.White
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Headphones,
+                                        contentDescription = null,
+                                        tint = TurquoiseAccent
+                                    )
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onSwitchToBackgroundAudio()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (loopEnabled) "Tekrarla: Açık" else "Tekrarla: Kapalı",
+                                        color = if (loopEnabled) TurquoiseAccent else Color.White
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (loopEnabled) {
+                                            Icons.Rounded.RepeatOne
+                                        } else {
+                                            Icons.Rounded.Repeat
+                                        },
+                                        contentDescription = null,
+                                        tint = if (loopEnabled) TurquoiseAccent else Color.White
+                                    )
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onToggleLoop()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Paylaş",
+                                        color = Color.White
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Share,
+                                        contentDescription = null,
+                                        tint = Color.White
+                                    )
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onShare()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Harici Uygulamada Aç",
+                                        color = Color.White
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                        contentDescription = null,
+                                        tint = Color.White
+                                    )
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onOpenExternal()
+                                }
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -2520,8 +2618,8 @@ private fun SpeedSelectorOverlay(
     ) {
         Surface(
             shape = RoundedCornerShape(22.dp),
-            color = Color(0xFF0E131D).copy(alpha = 0.90f),
-            border = BorderStroke(1.dp, ElectricPurple.copy(alpha = 0.55f)),
+            color = DarkBackground.copy(alpha = 0.94f),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
             modifier = Modifier
                 .widthIn(max = 420.dp)
                 .clickable(
@@ -2553,13 +2651,13 @@ private fun SpeedSelectorOverlay(
                             .clip(RoundedCornerShape(12.dp))
                             .then(
                                 if (isSelected) {
-                                    Modifier.background(UlgenPrimaryGradient)
+                                    Modifier.background(TurquoiseAccent)
                                 } else {
                                     Modifier
                                         .background(Color.White.copy(alpha = 0.08f))
                                         .border(
                                             width = 1.dp,
-                                            color = Color.White.copy(alpha = 0.16f),
+                                            color = Color.White.copy(alpha = 0.14f),
                                             shape = RoundedCornerShape(12.dp)
                                         )
                                 }
@@ -2575,7 +2673,7 @@ private fun SpeedSelectorOverlay(
                                 text = formatSpeedLabel(speed),
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = Color.White
+                                color = if (isSelected) DarkBackground else Color.White
                             )
                         }
                     }
@@ -2616,8 +2714,8 @@ private fun SubtitleSelectorOverlay(
     ) {
         Surface(
             shape = RoundedCornerShape(22.dp),
-            color = Color(0xFF0E131D).copy(alpha = 0.94f),
-            border = BorderStroke(1.dp, ElectricPurple.copy(alpha = 0.55f)),
+            color = DarkBackground.copy(alpha = 0.95f),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
             modifier = Modifier
                 .widthIn(max = 420.dp)
                 .fillMaxWidth()
@@ -2640,7 +2738,7 @@ private fun SubtitleSelectorOverlay(
                     Icon(
                         imageVector = Icons.Rounded.ClosedCaption,
                         contentDescription = null,
-                        tint = CoralPink,
+                        tint = TurquoiseAccent,
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
@@ -2689,13 +2787,13 @@ private fun SubtitleSelectorOverlay(
                 OutlinedButton(
                     onClick = onPickExternalFile,
                     shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, ElectricPurple.copy(alpha = 0.75f)),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.20f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.FolderOpen,
                         contentDescription = null,
-                        tint = CoralPink,
+                        tint = TurquoiseAccent,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -2720,16 +2818,16 @@ private fun SubtitleOptionRow(
         onClick = onClick,
         shape = RoundedCornerShape(12.dp),
         color = if (selected) {
-            ElectricPurple.copy(alpha = 0.28f)
+            TurquoiseAccent.copy(alpha = 0.18f)
         } else {
             Color.White.copy(alpha = 0.06f)
         },
         border = BorderStroke(
             width = 1.dp,
             color = if (selected) {
-                ElectricPurple.copy(alpha = 0.85f)
+                TurquoiseAccent.copy(alpha = 0.65f)
             } else {
-                Color.White.copy(alpha = 0.14f)
+                Color.White.copy(alpha = 0.12f)
             }
         ),
         modifier = Modifier.fillMaxWidth()
@@ -2755,7 +2853,7 @@ private fun SubtitleOptionRow(
                 Icon(
                     imageVector = Icons.Rounded.Check,
                     contentDescription = "Seçili",
-                    tint = CoralPink,
+                    tint = TurquoiseAccent,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -2812,8 +2910,8 @@ private fun QualitySelectorOverlay(
     ) {
         Surface(
             shape = RoundedCornerShape(22.dp),
-            color = Color(0xFF0E131D).copy(alpha = 0.95f),
-            border = BorderStroke(1.dp, ElectricPurple.copy(alpha = 0.55f)),
+            color = DarkBackground.copy(alpha = 0.96f),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
             modifier = Modifier
                 .widthIn(max = 420.dp)
                 .fillMaxWidth()
@@ -2837,7 +2935,7 @@ private fun QualitySelectorOverlay(
                     Icon(
                         imageVector = Icons.Rounded.Tune,
                         contentDescription = null,
-                        tint = CoralPink,
+                        tint = TurquoiseAccent,
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
@@ -2865,7 +2963,7 @@ private fun QualitySelectorOverlay(
                         Icon(
                             imageVector = Icons.Rounded.HighQuality,
                             contentDescription = null,
-                            tint = CoralPink,
+                            tint = TurquoiseAccent,
                             modifier = Modifier.size(20.dp)
                         )
                         Column(modifier = Modifier.weight(1f)) {
@@ -3011,13 +3109,13 @@ private fun QualitySelectorOverlay(
                                     .clip(RoundedCornerShape(12.dp))
                                     .then(
                                         if (isSelected) {
-                                            Modifier.background(UlgenPrimaryGradient)
+                                            Modifier.background(TurquoiseAccent)
                                         } else {
                                             Modifier
                                                 .background(Color.White.copy(alpha = 0.08f))
                                                 .border(
                                                     width = 1.dp,
-                                                    color = Color.White.copy(alpha = 0.16f),
+                                                    color = Color.White.copy(alpha = 0.14f),
                                                     shape = RoundedCornerShape(12.dp)
                                                 )
                                         }
@@ -3030,7 +3128,7 @@ private fun QualitySelectorOverlay(
                                     text = mode.label,
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = Color.White,
+                                    color = if (isSelected) DarkBackground else Color.White,
                                     maxLines = 1
                                 )
                             }
@@ -3053,16 +3151,16 @@ private fun QualityOptionRow(
         onClick = onClick,
         shape = RoundedCornerShape(12.dp),
         color = if (selected) {
-            ElectricPurple.copy(alpha = 0.28f)
+            TurquoiseAccent.copy(alpha = 0.18f)
         } else {
             Color.White.copy(alpha = 0.06f)
         },
         border = BorderStroke(
             width = 1.dp,
             color = if (selected) {
-                ElectricPurple.copy(alpha = 0.85f)
+                TurquoiseAccent.copy(alpha = 0.65f)
             } else {
-                Color.White.copy(alpha = 0.14f)
+                Color.White.copy(alpha = 0.12f)
             }
         ),
         modifier = Modifier.fillMaxWidth()
@@ -3098,7 +3196,7 @@ private fun QualityOptionRow(
                 Icon(
                     imageVector = Icons.Rounded.Check,
                     contentDescription = "Seçili",
-                    tint = CoralPink,
+                    tint = TurquoiseAccent,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -3213,6 +3311,8 @@ private fun ViewerTopBar(
     onOpenExternal: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var showMoreMenu by remember { mutableStateOf(false) }
+
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -3304,7 +3404,7 @@ private fun ViewerErrorContent(
             Icon(
                 imageVector = Icons.Rounded.ErrorOutline,
                 contentDescription = null,
-                tint = CoralPink,
+                tint = TurquoiseAccent,
                 modifier = Modifier.size(48.dp)
             )
             Text(
@@ -3340,9 +3440,12 @@ private fun ViewerErrorContent(
                 Button(
                     onClick = onDismiss,
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = ElectricPurple)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = TurquoiseAccent,
+                        contentColor = DarkBackground
+                    )
                 ) {
-                    Text("Kapat", color = Color.White)
+                    Text("Kapat", fontWeight = FontWeight.Bold)
                 }
             }
         }

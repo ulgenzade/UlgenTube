@@ -35,6 +35,16 @@ object WebViewMediaSniffer {
 
     private const val SNIFF_TIMEOUT_MS = 14_000L
 
+    internal fun isBlockedOrChallengeUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val lower = url.lowercase()
+        return lower.contains("/accounts/login") ||
+            lower.contains("/challenge") ||
+            lower.contains("/checkpoint") ||
+            lower.contains("/accounts/suspended") ||
+            lower.contains("/consent")
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     suspend fun extractInstagramWithWebView(
         context: Context,
@@ -42,13 +52,15 @@ object WebViewMediaSniffer {
         shortcode: String?,
         hasAuthenticatedSession: Boolean = false
     ): ExtractedMedia? {
+        val isReel = originalUrl.contains("/reel", ignoreCase = true)
+        val pathSegment = if (isReel) "reel" else "p"
         val embedUrl = if (!shortcode.isNullOrBlank()) {
-            "https://www.instagram.com/p/$shortcode/embed/captioned/"
+            "https://www.instagram.com/$pathSegment/$shortcode/embed/captioned/"
         } else {
             originalUrl
         }
         val directPostUrl = if (!shortcode.isNullOrBlank()) {
-            "https://www.instagram.com/p/$shortcode/"
+            "https://www.instagram.com/$pathSegment/$shortcode/"
         } else {
             originalUrl
         }
@@ -64,6 +76,7 @@ object WebViewMediaSniffer {
                         val interceptedImages = Collections.synchronizedSet(linkedSetOf<String>())
                         var completed = false
                         var triedDirectFallback = hasAuthenticatedSession
+                        var domProbeAttempt = 0
 
                         val wv = WebView(context.applicationContext).apply {
                             settings.javaScriptEnabled = true
@@ -72,8 +85,12 @@ object WebViewMediaSniffer {
                             settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                             settings.allowFileAccess = false
                             settings.allowContentAccess = false
-                            settings.userAgentString =
-                                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+                            val cleanUa = settings.userAgentString
+                                .replace("; wv)", ")")
+                                .replace("; wv", "")
+                                .replace(Regex("""\s*Version/\d+\.\d+\s*"""), " ")
+                                .trim()
+                            settings.userAgentString = cleanUa
                         }
                         webView = wv
                         val cm = CookieManager.getInstance()
@@ -169,7 +186,14 @@ object WebViewMediaSniffer {
                                 val allImages = uncroppedImages.ifEmpty { rawAllImages }
 
                                 if (allVideos.isEmpty() && allImages.isEmpty()) {
-                                    if (!triedDirectFallback && NetworkSecurityGuard.isSafePublicUrl(directPostUrl) && !completed) {
+                                    if (domProbeAttempt < 3 && !completed) {
+                                        domProbeAttempt++
+                                        view.postDelayed({
+                                            if (!completed) probeDomAndFinish(view)
+                                        }, 1600L)
+                                        return@evaluateJavascript
+                                    }
+                                    if (hasAuthenticatedSession && !triedDirectFallback && NetworkSecurityGuard.isSafePublicUrl(directPostUrl) && !completed) {
                                         triedDirectFallback = true
                                         view.loadUrl(directPostUrl)
                                         return@evaluateJavascript
@@ -254,6 +278,10 @@ object WebViewMediaSniffer {
 
                             override fun onPageFinished(view: WebView, loadedUrl: String?) {
                                 super.onPageFinished(view, loadedUrl)
+                                if (isBlockedOrChallengeUrl(loadedUrl)) {
+                                    finishWith(null)
+                                    return
+                                }
                                 val delayMs = if (triedDirectFallback) 1500L else 1000L
                                 view.postDelayed({
                                     if (!completed) probeDomAndFinish(view)
