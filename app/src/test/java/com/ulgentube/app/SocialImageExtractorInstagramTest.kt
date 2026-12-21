@@ -105,4 +105,38 @@ class SocialImageExtractorInstagramTest {
         val singleResult = extractor.appendDownscaleIfSingleResolution(listOf(slide1))
         assertTrue(singleResult.size > 1)
     }
+
+    @Test
+    fun parseInstagramSsrScriptJson_extractsSixSlidesIncludingMissingDimsAndVideo() {
+        val html = """
+            <html><head>
+            <meta property="og:title" content="SineGeeks on Instagram: &quot;Avengers Test&quot;" />
+            </head><body>
+            <script type="application/json">{"require":[["ScheduledServerJS","handle",null,[{"code":"DhFNPQQCGqO","user":{"username":"sinegeeks"},"caption":{"text":"Secret Wars 6 slayt"},"carousel_media":[
+              {"image_versions2":{"candidates":[{"url":"https://scontent.cdninstagram.com/s1.jpg?ig_cache_key=MQ%3D%3D"}]}},
+              {"original_width":1080,"original_height":1350,"image_versions2":{"candidates":[{"url":"https://scontent.cdninstagram.com/s2.jpg?ig_cache_key=Mg%3D%3D"}]}},
+              {"image_versions2":{"candidates":[{"url":"https://scontent.cdninstagram.com/s3.jpg?ig_cache_key=Mw%3D%3D","width":1080,"height":1350}]}},
+              {"image_versions2":{"candidates":[{"url":"https://scontent.cdninstagram.com/s4.jpg?ig_cache_key=NA%3D%3D"}]}},
+              {"video_versions":[{"url":"https://scontent.cdninstagram.com/v5.mp4?ig_cache_key=NQ%3D%3D","width":720,"height":1280}],"image_versions2":{"candidates":[{"url":"https://scontent.cdninstagram.com/v5_thumb.jpg"}]}},
+              {"image_versions2":{"candidates":[{"url":"https://scontent.cdninstagram.com/s6.jpg?ig_cache_key=Ng%3D%3D"}]}}
+            ]}]]]}</script>
+            </body></html>
+        """.trimIndent()
+
+        val media = extractor.parseInstagramSsrScriptJson(
+            originalUrl = "https://www.instagram.com/p/DhFNPQQCGqO/",
+            shortcode = "DhFNPQQCGqO",
+            html = html
+        )
+
+        assertTrue(media != null)
+        assertEquals("@sinegeeks", media?.author)
+        assertEquals("Secret Wars 6 slayt", media?.title)
+        assertEquals(5, media?.imageItems?.size)
+        assertTrue((media?.videoFormats?.size ?: 0) >= 1)
+        assertEquals("Fotoğraf 1", media?.imageItems?.get(0)?.label)
+        assertEquals("Fotoğraf 2 (1080x1350)", media?.imageItems?.get(1)?.label)
+        assertEquals("Fotoğraf 3 (1080x1350)", media?.imageItems?.get(2)?.label)
+        assertEquals("Slayt 5 • 720p Video", media?.videoFormats?.firstOrNull()?.label)
+    }
 }

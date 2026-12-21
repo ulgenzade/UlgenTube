@@ -2,6 +2,14 @@
 
 Bu projedeki tüm önemli değişiklikler bu dosyada belgelenir.
 
+## [2.3.4] - 2026-12-21
+
+### Düzeltmeler & İyileştirmeler
+- **Instagram Çerezsiz Çoklu Fotoğraf (Carousel) Çıkarıcısı**: Instagram'ın anonim embed ve GraphQL uç noktalarını kısıtlaması nedeniyle tek kapak görseline düşen çoklu gönderiler için `SocialImageExtractor` başına Katman 0 olarak çerezsiz SSR `<script type="application/json">` (`carousel_media` / `image_versions2` / `video_versions`) ayrıştırıcısı eklendi; tüm slaytlar oturum gerektirmeden eksiksiz listeleniyor.
+- **Kararlılık ve Platform Uyumluluğu**: Instagram hikaye/profil indirme, YouTube, X (Twitter), Reddit, TikTok ve Pinterest akışları `v2.3.3` kararlı tabanıyla korundu; 6 slaytlı (eksik boyut ve video slayt içeren) birim testi eklendi ve 56 birim test doğrulandı.
+
+---
+
 ## [2.3.3] - 2026-12-13
 
 ### Yeni Özellikler & Arayüz Yenilemesi

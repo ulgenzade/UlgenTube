@@ -1322,6 +1322,11 @@ class SocialImageExtractor(
             "https://www.instagram.com/p/$shortcode/"
         }
 
+        // Katman 0: Çerezsiz (anonim) SSR <script type="application/json"> carousel_media / video_versions ayrıştırıcısı
+        acceptOrDeferCropped(
+            runCatching { extractInstagramSsrJson(canonicalUrl, shortcode) }.getOrNull()
+        )?.let { return it }
+
         // Katman 1: Instagram Misafir GraphQL API (edge_sidecar_to_children ile çoklu carousel + orijinal dikdörtgen display_url)
         acceptOrDeferCropped(
             runCatching { extractInstagramGraphQl(canonicalUrl, shortcode) }.getOrNull()
@@ -1362,6 +1367,282 @@ class SocialImageExtractor(
         if (croppedFallback != null) return croppedFallback!!
 
         return extractFromWebPage(canonicalUrl, PlatformType.INSTAGRAM)
+    }
+
+    /**
+     * Standart tarayıcı navigasyon başlıklarıyla (çerezsiz / oturumsuz) gönderi sayfasını indirip
+     * `<script type="application/json">` içine gömülü `carousel_media`, `image_versions2` ve
+     * `video_versions` verilerini doğrudan ayrıştırır.
+     */
+    private fun extractInstagramSsrJson(originalUrl: String, shortcode: String): ExtractedMedia? {
+        val navHeaders = mapOf(
+            "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language" to "en-GB,en;q=0.9",
+            "Sec-Fetch-Dest" to "document",
+            "Sec-Fetch-Mode" to "navigate",
+            "Sec-Fetch-Site" to "none"
+        )
+        val html = runCatching {
+            executeGetWithHeaders(originalUrl, WIN_DESKTOP_USER_AGENT, navHeaders)
+        }.getOrNull() ?: return null
+        if (html.isBlank()) return null
+
+        return parseInstagramSsrScriptJson(originalUrl, shortcode, html)
+    }
+
+    internal fun parseInstagramSsrScriptJson(
+        originalUrl: String,
+        shortcode: String,
+        html: String
+    ): ExtractedMedia? {
+        val scriptRegex = Regex(
+            """<script[^>]*type=["']application/json["'][^>]*>(.*?)</script>""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        )
+        val candidates = scriptRegex.findAll(html).map { it.groupValues[1] }.toList()
+        if (candidates.isEmpty()) return null
+
+        val targetScript = candidates.firstOrNull {
+            it.contains(shortcode) && (
+                it.contains("\"carousel_media\"") ||
+                    it.contains("\"image_versions2\"") ||
+                    it.contains("\"video_versions\"")
+                )
+        } ?: candidates.firstOrNull { it.contains("\"carousel_media\"") }
+            ?: return null
+
+        val images = mutableListOf<ImageItem>()
+        val videos = mutableListOf<MediaFormatOption>()
+        val seenImageKeys = linkedSetOf<String>()
+        val seenVideoKeys = linkedSetOf<String>()
+        var firstThumbUrl: String? = null
+
+        fun addSlide(slide: JSONObject, slideIndex: Int?, isCarousel: Boolean) {
+            val origW = slide.optInt("original_width", 0).takeIf { it > 0 }
+            val origH = slide.optInt("original_height", 0).takeIf { it > 0 }
+
+            val videoVersions = slide.optJSONArray("video_versions")
+            if (videoVersions != null && videoVersions.length() > 0) {
+                val bestVideo = (0 until videoVersions.length())
+                    .mapNotNull { videoVersions.optJSONObject(it) }
+                    .maxByOrNull { it.optInt("width", 0) * it.optInt("height", 0) }
+                    ?: videoVersions.optJSONObject(0)
+                val videoUrl = bestVideo?.optString("url")
+                    ?.replace("\\/", "/")
+                    ?.replace("\\u0026", "&")
+                    ?.let { UrlSanitizer.extractFirstValidUrl(it) }
+                    ?.takeIf { NetworkSecurityGuard.isSafePublicUrl(it) }
+                if (videoUrl != null && seenVideoKeys.add(canonicalMediaKey(videoUrl))) {
+                    val vW = bestVideo.optInt("width", 0).takeIf { it > 0 } ?: origW
+                    val vH = bestVideo.optInt("height", 0).takeIf { it > 0 } ?: origH
+                    val effH = when {
+                        vW != null && vH != null -> minOf(vW, vH)
+                        vH != null -> vH
+                        else -> 1080
+                    }
+                    val label = if (isCarousel && slideIndex != null) {
+                        "Slayt ${slideIndex + 1} • ${effH}p Video"
+                    } else {
+                        "${effH}p Instagram Video"
+                    }
+                    videos += MediaFormatOption(
+                        id = "ig_ssr_video_${videos.size + 1}",
+                        label = label,
+                        sublabel = "MP4 • Instagram Doğrudan",
+                        category = MediaCategory.VIDEO,
+                        extension = "mp4",
+                        resolutionHeight = effH,
+                        directUrl = videoUrl
+                    )
+                }
+                val thumbUrl = slide.optJSONObject("image_versions2")
+                    ?.optJSONArray("candidates")
+                    ?.optJSONObject(0)
+                    ?.optString("url")
+                    ?.replace("\\/", "/")
+                    ?.replace("\\u0026", "&")
+                    ?.let { UrlSanitizer.extractFirstValidUrl(it) }
+                    ?.takeIf { NetworkSecurityGuard.isSafePublicUrl(it) }
+                if (firstThumbUrl == null && thumbUrl != null) {
+                    firstThumbUrl = thumbUrl
+                }
+                return
+            }
+
+            val imgCandidates = slide.optJSONObject("image_versions2")?.optJSONArray("candidates")
+            if (imgCandidates != null && imgCandidates.length() > 0) {
+                val bestImg = (0 until imgCandidates.length())
+                    .mapNotNull { imgCandidates.optJSONObject(it) }
+                    .maxByOrNull { it.optInt("width", 0) * it.optInt("height", 0) }
+                    ?: imgCandidates.optJSONObject(0)
+                val imgUrl = bestImg?.optString("url")
+                    ?.replace("\\/", "/")
+                    ?.replace("\\u0026", "&")
+                    ?.let { UrlSanitizer.extractFirstValidUrl(it) }
+                    ?.takeIf { NetworkSecurityGuard.isSafePublicUrl(it) }
+                if (imgUrl != null && seenImageKeys.add(canonicalMediaKey(imgUrl))) {
+                    val w = bestImg.optInt("width", 0).takeIf { it > 0 } ?: origW
+                    val h = bestImg.optInt("height", 0).takeIf { it > 0 } ?: origH
+                    if (firstThumbUrl == null) firstThumbUrl = imgUrl
+                    val baseLabel = if (isCarousel && slideIndex != null) {
+                        "Fotoğraf ${slideIndex + 1}"
+                    } else {
+                        "Orijinal Fotoğraf"
+                    }
+                    images += ImageItem(
+                        id = "ig_ssr_img_${images.size + 1}",
+                        url = imgUrl,
+                        label = "$baseLabel${resolutionSuffix(w, h)}",
+                        extension = UrlSanitizer.guessImageExtension(imgUrl),
+                        width = w,
+                        height = h
+                    )
+                }
+            }
+        }
+
+        // 1) Öncelik: carousel_media dizisi (çoklu fotoğraf/video slaytları)
+        val carouselJson = extractJsonArrayAfterKey(targetScript, "\"carousel_media\"")
+        if (!carouselJson.isNullOrBlank()) {
+            val carouselArray = runCatching { JSONArray(carouselJson) }.getOrNull()
+            if (carouselArray != null && carouselArray.length() > 0) {
+                for (i in 0 until carouselArray.length()) {
+                    val slideObj = carouselArray.optJSONObject(i) ?: continue
+                    addSlide(slideObj, slideIndex = i, isCarousel = true)
+                }
+            }
+        }
+
+        // 2) carousel_media yoksa tekil video_versions / image_versions2 çıkar
+        if (images.isEmpty() && videos.isEmpty()) {
+            val singleVideoJson = extractJsonArrayAfterKey(targetScript, "\"video_versions\"")
+            if (!singleVideoJson.isNullOrBlank()) {
+                val vidArr = runCatching { JSONArray(singleVideoJson) }.getOrNull()
+                if (vidArr != null && vidArr.length() > 0) {
+                    val wrapper = JSONObject().put("video_versions", vidArr)
+                    addSlide(wrapper, slideIndex = null, isCarousel = false)
+                }
+            }
+            if (videos.isEmpty()) {
+                val singleImgJson = extractJsonArrayAfterKey(targetScript, "\"candidates\"")
+                if (!singleImgJson.isNullOrBlank()) {
+                    val imgArr = runCatching { JSONArray(singleImgJson) }.getOrNull()
+                    if (imgArr != null && imgArr.length() > 0) {
+                        val wrapper = JSONObject().put(
+                            "image_versions2",
+                            JSONObject().put("candidates", imgArr)
+                        )
+                        addSlide(wrapper, slideIndex = null, isCarousel = false)
+                    }
+                }
+            }
+        }
+
+        if (images.isEmpty() && videos.isEmpty()) return null
+
+        val doc = runCatching { Jsoup.parse(html, originalUrl) }.getOrNull()
+        val ogTitle = doc?.selectFirst("meta[property=og:title]")?.attr("content")?.trim()
+        val ogDesc = doc?.selectFirst("meta[property=og:description], meta[name=description]")?.attr("content")?.trim()
+        val (ogParsedTitle, ogParsedAuthor) = parseInstagramTitleAndAuthor(ogTitle, ogDesc)
+
+        val jsonAuthor = Regex(""""username"\s*:\s*"([^"]+)"""")
+            .find(targetScript)
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+        val jsonCaption = Regex(""""caption"\s*:\s*\{[^{}]{0,200}?"text"\s*:\s*"((?:\\.|[^"\\])*)"""")
+            .find(targetScript)
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.let { raw ->
+                runCatching { JSONObject("""{"t":"$raw"}""").optString("t") }.getOrDefault(raw)
+            }
+            ?.trim()
+            ?.take(80)
+            ?.takeIf { it.isNotBlank() }
+
+        val author = jsonAuthor?.let { "@$it" } ?: ogParsedAuthor
+        val title = jsonCaption?.takeIf { !isGenericInstagramTitle(it) }
+            ?: ogParsedTitle?.takeIf { !isGenericInstagramTitle(it) }
+            ?: author?.let { "$it Instagram Gönderisi" }
+            ?: "Instagram Gönderisi"
+
+        val finalVideos = if (videos.isNotEmpty()) {
+            appendDownscaleIfSingleResolution(videos)
+        } else {
+            emptyList()
+        }
+        val audios = if (finalVideos.isNotEmpty()) {
+            YtDlpEngine.buildDefaultAudioFormats(
+                formats = emptyList(),
+                durationSeconds = null,
+                directSourceUrl = finalVideos.first().directUrl
+            )
+        } else {
+            emptyList()
+        }
+
+        return ExtractedMedia(
+            originalUrl = originalUrl,
+            title = title,
+            author = author,
+            durationSeconds = null,
+            thumbnailUrl = firstThumbUrl ?: images.firstOrNull()?.url,
+            platform = PlatformType.INSTAGRAM,
+            videoFormats = finalVideos,
+            audioFormats = audios,
+            imageItems = images
+        )
+    }
+
+    private fun extractJsonArrayAfterKey(text: String, keyWithQuotes: String): String? {
+        var searchFrom = 0
+        while (true) {
+            val keyIdx = text.indexOf(keyWithQuotes, searchFrom)
+            if (keyIdx < 0) return null
+            var pos = keyIdx + keyWithQuotes.length
+            while (pos < text.length && text[pos].isWhitespace()) pos++
+            if (pos >= text.length || text[pos] != ':') {
+                searchFrom = keyIdx + keyWithQuotes.length
+                continue
+            }
+            pos++
+            while (pos < text.length && text[pos].isWhitespace()) pos++
+            if (pos >= text.length || text[pos] != '[') {
+                searchFrom = keyIdx + keyWithQuotes.length
+                continue
+            }
+            val start = pos
+            var depth = 0
+            var inString = false
+            var escaped = false
+            for (i in start until text.length) {
+                val ch = text[i]
+                if (escaped) {
+                    escaped = false
+                    continue
+                }
+                if (ch == '\\') {
+                    escaped = true
+                    continue
+                }
+                if (ch == '"') {
+                    inString = !inString
+                    continue
+                }
+                if (!inString) {
+                    if (ch == '[') depth++
+                    else if (ch == ']') {
+                        depth--
+                        if (depth == 0) {
+                            return text.substring(start, i + 1)
+                        }
+                    }
+                }
+            }
+            return null
+        }
     }
 
     /**

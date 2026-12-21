@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img alt="Sürüm" src="https://img.shields.io/badge/Sürüm-v2.3.3-FF4D8D" />
+  <img alt="Sürüm" src="https://img.shields.io/badge/Sürüm-v2.3.4-FF4D8D" />
   <img alt="Android" src="https://img.shields.io/badge/Android-API%2024%2B-3DDC84?logo=android&logoColor=white" />
   <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?logo=kotlin&logoColor=white" />
   <img alt="Jetpack Compose" src="https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white" />
@@ -27,11 +27,11 @@ Hazır imzalı APK paketlerini [**GitHub Releases**](https://github.com/ulgenzad
 
 | Paket | Önerilen Cihaz |
 | :--- | :--- |
-| **`UlgenTube-v2.3.3-arm64-v8a.apk`** *(Önerilen)* | Modern 64-bit Android telefonların %95+'ı |
-| **`UlgenTube-v2.3.3-armeabi-v7a.apk`** | Eski 32-bit ARM Android cihazlar |
-| **`UlgenTube-v2.3.3-x86_64.apk`** | Emülatörler & 64-bit Intel/AMD tabletler |
-| **`UlgenTube-v2.3.3-x86.apk`** | 32-bit x86 emülatör & eski cihazlar |
-| **`UlgenTube-v2.3.3-universal.apk`** | Tüm mimariler tek pakette |
+| **`UlgenTube-v2.3.4-arm64-v8a.apk`** *(Önerilen)* | Modern 64-bit Android telefonların %95+'ı |
+| **`UlgenTube-v2.3.4-armeabi-v7a.apk`** | Eski 32-bit ARM Android cihazlar |
+| **`UlgenTube-v2.3.4-x86_64.apk`** | Emülatörler & 64-bit Intel/AMD tabletler |
+| **`UlgenTube-v2.3.4-x86.apk`** | 32-bit x86 emülatör & eski cihazlar |
+| **`UlgenTube-v2.3.4-universal.apk`** | Tüm mimariler tek pakette |
 
 ---
 
@@ -40,7 +40,7 @@ Hazır imzalı APK paketlerini [**GitHub Releases**](https://github.com/ulgenzad
 ### İndirme & Motor
 - **Hızlı YouTube Innertube + Yerel `MediaMuxer` Motoru**: 4K (`2160p`), 2K (`1440p`), `1080p60`, `HDR / 10-bit` (`AV1`, `VP9`, `H.264`) akışları ~0.4 saniyede çözümler, 25 GB'a kadar çok bağlantılı HTTP 206 Range ile indirir ve Android 10–15+ (`targetSdk 35`) SELinux kısıtına takılmadan yerel `MediaMuxer` ile kayıpsız birleştirir.
 - **YouTube Music Albüm & Hızlı Playlist İndirme**: `music.youtube.com/browse/MPREb_...` albüm paylaşım linkleri, `OLAK5uy_` albüm listeleri ve `PL...` oynatma listelerini `WEB_REMIX` üzerinden ~0.4 saniyede çözüp tüm parçaları yüksek hızda indirir.
-- **Instagram Hesap Güvenli Hibrit Motor**: Reels, gönderi, 20 slayta kadar çoklu carousel galeriler, hikaye (`/stories/`), öne çıkanlar ve profil fotoğrafları için herkese açık hızlı çıkarıcı + tek oturumlu `yt-dlp` akışı; yalnızca oturum yokken anonim WebView Sniffer yedeği çalışır.
+- **Instagram Hesap Güvenli Hibrit Motor**: Reels, gönderi, 20 slayta kadar çoklu carousel galeriler (çerezsiz SSR `<script type="application/json">` çıkarıcısı dahil), hikaye (`/stories/`), öne çıkanlar ve profil fotoğrafları için herkese açık hızlı çıkarıcı + tek oturumlu `yt-dlp` akışı; yalnızca oturum yokken anonim WebView Sniffer yedeği çalışır.
 - **Uygulama İçi Güncelleyici (GitHub Releases)**: Açılışta sessiz ve Ayarlar > Hakkında üzerinden tek tıkla sürüm kontrolü; cihaz mimarisine uygun APK'yı uygulama içinden indirip kurma veya GitHub Releases sayfasında görüntüleme.
 - **Reddit & 18+ (NSFW) Redgifs HD MP4 Desteği**: Sesli `v.redd.it` videoları, galeriler, crosspost gönderiler, `over18=1` desteği ve Redgifs v2 HD MP4 doğrudan çıkarıcı.
 - **Altyazı (`.vtt`/`.srt`) & Akıllı Hafıza**: YouTube altyazılarını indirip dahili oynatıcıda otomatik tanır; son seçilen kalite ve ses dilini hatırlar; aynı dosya varsa *"İçeriği Göster / Yine de İndir"* uyarısı verir.
